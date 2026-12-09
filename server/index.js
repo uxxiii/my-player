@@ -50,6 +50,7 @@ const sanitizeTrackOverride = (override) => ({
   duration: Number(override.duration ?? 0),
   imageUrl: override.imageUrl ?? '',
   youtubeVideoId: override.youtubeVideoId ?? undefined,
+  youtubeFallbackIds: Array.isArray(override.youtubeFallbackIds) ? override.youtubeFallbackIds : [],
   externalAudioUrl: override.externalAudioUrl ?? undefined,
   preview_url: override.preview_url ?? undefined,
   playbackType: override.playbackType ?? (override.youtubeVideoId ? 'youtube' : 'preview'),
@@ -70,6 +71,7 @@ const materializeTrackOverride = (override, baseUrl = '') => {
     audioUrl: override.externalAudioUrl ? buildProxyAudioUrl(override.externalAudioUrl, baseUrl) : undefined,
     preview_url: override.preview_url ?? undefined,
     youtubeVideoId: override.youtubeVideoId ?? undefined,
+    youtubeFallbackIds: Array.isArray(override.youtubeFallbackIds) ? override.youtubeFallbackIds : [],
     playbackType: override.playbackType ?? (override.youtubeVideoId ? 'youtube' : 'preview'),
     sourceLabel: override.sourceLabel ?? (override.youtubeVideoId ? 'YouTube' : 'Preview'),
   };
@@ -91,6 +93,7 @@ const upsertTrackOverride = async ({ title, artist, track }) => {
     duration: track.duration,
     imageUrl: track.imageUrl,
     youtubeVideoId: track.youtubeVideoId,
+    youtubeFallbackIds: track.youtubeFallbackIds ?? [],
     externalAudioUrl: track.externalAudioUrl ?? track.audioUrl,
     preview_url: track.preview_url,
     playbackType: track.playbackType,
@@ -185,6 +188,157 @@ const buildRelatedQueries = ({ artist, title, album, seedArtists = [], seedTitle
   return [...queries].filter(Boolean);
 };
 
+const BAD_VARIANT_REGEX = /\b(sped\s*up|speed\s*up|nightcore|slowed|reverb|8d\s*audio|bass\s*boosted|chipmunk|pitched|karaoke|instrumental|cover|reaction|live\s*at|concert|teaser|trailer|shorts)\b/i;
+
+const resolveYouTubeMusicTrack = async ({ title, artist, debug = false }) => {
+  const cleanTitle = String(title ?? '')
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/\[[^\]]*\]/g, ' ')
+    .replace(/\b(feat|ft)\.?\b.*$/i, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const cleanArtist = String(artist ?? '')
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/\[[^\]]*\]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  const query = `${cleanTitle} ${cleanArtist}`.trim();
+  if (!query) return debug ? { track: null, debug: { provider: 'ytmusic', error: 'empty query' } } : null;
+
+  try {
+    // YouTube Music InnerTube Search API filtered strictly to SONGS (official YT Music audio tracks)
+    const response = await fetch('https://music.youtube.com/youtubei/v1/search?prettyPrint=false', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36',
+        Origin: 'https://music.youtube.com',
+        Referer: 'https://music.youtube.com/',
+      },
+      body: JSON.stringify({
+        context: {
+          client: {
+            clientName: 'WEB_REMIX',
+            clientVersion: '1.20240520.01.00',
+            hl: 'en',
+            gl: 'US',
+          },
+        },
+        query,
+        // "Songs" filter parameter on YouTube Music
+        params: 'EgWKAQIIAWoKEAMQBBAJEAoQBQ%3D%3D',
+      }),
+    });
+
+    if (!response.ok) {
+      return debug ? { track: null, debug: { provider: 'ytmusic', status: response.status } } : null;
+    }
+
+    const data = await response.json();
+    const candidates = [];
+
+    const walk = (node) => {
+      if (!node || typeof node !== 'object') return;
+      if (Array.isArray(node)) {
+        node.forEach(walk);
+        return;
+      }
+
+      if (node.musicResponsiveListItemRenderer) {
+        const renderer = node.musicResponsiveListItemRenderer;
+        const videoId =
+          renderer?.playlistItemData?.videoId ||
+          renderer?.overlay?.musicItemThumbnailOverlayRenderer?.content?.musicPlayButtonRenderer
+            ?.playNavigationEndpoint?.watchEndpoint?.videoId;
+
+        if (videoId) {
+          const flexCols = renderer.flexColumns ?? [];
+          const col0 =
+            flexCols[0]?.musicResponsiveListItemFlexColumnRenderer?.text?.runs
+              ?.map((r) => r.text)
+              .join('') ?? '';
+          const col1 =
+            flexCols[1]?.musicResponsiveListItemFlexColumnRenderer?.text?.runs
+              ?.map((r) => r.text)
+              .join('') ?? '';
+
+          candidates.push({
+            id: { videoId },
+            snippet: {
+              title: col0,
+              channelTitle: col1,
+              thumbnails: {
+                high: {
+                  url:
+                    renderer?.thumbnail?.musicThumbnailRenderer?.thumbnail?.thumbnails?.slice(-1)[0]
+                      ?.url ?? '',
+                },
+              },
+            },
+          });
+        }
+      }
+
+      Object.values(node).forEach(walk);
+    };
+
+    walk(data);
+
+    // Filter strictly to candidates matching the clean song title & artist (no covers/remixes/wrong songs)
+    const wantVariant = BAD_VARIANT_REGEX.test(title);
+    const ytmTitleTokens = tokenize(cleanTitle);
+    const ytmArtistTokens = tokenize(cleanArtist);
+    const filtered = candidates.filter((c) => {
+      const text = normalize(`${c.snippet.title} ${c.snippet.channelTitle}`);
+      if (!wantVariant && BAD_VARIANT_REGEX.test(text)) return false;
+      const titleOk = ytmTitleTokens.length === 0 || ytmTitleTokens.every((t) => text.includes(t));
+      const artistOk = ytmArtistTokens.length === 0 || ytmArtistTokens.some((t) => text.includes(t));
+      return titleOk && artistOk;
+    });
+
+    const pool = filtered.length > 0 ? filtered : candidates.filter((c) => {
+      const text = normalize(c.snippet.title);
+      return ytmTitleTokens.length === 0 || ytmTitleTokens.every((t) => text.includes(t));
+    });
+    if (pool.length === 0) {
+      return debug ? { track: null, debug: { provider: 'ytmusic', count: 0 } } : null;
+    }
+
+    const sorted = pool.sort((a, b) => {
+      const scoreB = scoreYouTubeMatch({ item: b, title, artist });
+      const scoreA = scoreYouTubeMatch({ item: a, title, artist });
+      return scoreB - scoreA;
+    });
+
+    const best = sorted[0];
+    const fallbackIds = sorted
+      .slice(1, 5)
+      .map((c) => c.id.videoId)
+      .filter((id) => id && id !== best.id.videoId);
+
+    const track = {
+      id: `ytm:${best.id.videoId}`,
+      title,
+      artist,
+      album: 'YouTube Music',
+      duration: 0,
+      imageUrl: best.snippet.thumbnails.high.url || '',
+      youtubeVideoId: best.id.videoId,
+      youtubeFallbackIds: fallbackIds,
+      playbackType: 'youtube',
+      sourceLabel: 'YouTube Music',
+    };
+
+    return debug
+      ? { track, debug: { provider: 'ytmusic', count: pool.length, selected: best.snippet.title, videoId: best.id.videoId } }
+      : track;
+  } catch (error) {
+    return debug ? { track: null, debug: { provider: 'ytmusic', error: String(error) } } : null;
+  }
+};
+
 const buildYouTubeQueries = ({ title, artist }) => {
   const cleanTitle = String(title ?? '')
     .replace(/\([^)]*\)/g, ' ')
@@ -200,21 +354,79 @@ const buildYouTubeQueries = ({ title, artist }) => {
 
   const queries = [
     `${cleanTitle} ${cleanArtist} official audio`,
-    `${cleanArtist} ${cleanTitle} official audio`,
-    `${cleanTitle} ${cleanArtist} audio`,
-    `${cleanArtist} ${cleanTitle} audio`,
-    `${cleanTitle} ${cleanArtist} official video`,
-    `${cleanArtist} ${cleanTitle} official video`,
-    `${cleanTitle} ${cleanArtist} music video`,
-    `${cleanArtist} ${cleanTitle} music video`,
-    `${cleanTitle} ${cleanArtist} song`,
-    `${cleanArtist} ${cleanTitle} song`,
-    `${cleanTitle} ${cleanArtist}`,
-    `${cleanArtist} ${cleanTitle}`,
-    cleanTitle,
+    `${cleanTitle} ${cleanArtist} lyrics`,
   ];
 
   return [...new Set(queries.map((value) => value.trim()).filter(Boolean))];
+};
+
+const AUDIUS_HOST = 'https://discoveryprovider.audius.co';
+
+const resolveAudiusTrack = async ({ title, artist, debug = false }) => {
+  try {
+    const query = `${title} ${artist}`.trim();
+    const url = `${AUDIUS_HOST}/v1/tracks/search?query=${encodeURIComponent(query)}&app_name=Uxxify&limit=8`;
+    const response = await fetch(url);
+    if (!response.ok) {
+      return debug ? { track: null, debug: { provider: 'audius', status: response.status } } : null;
+    }
+
+    const data = await response.json();
+    const results = Array.isArray(data?.data) ? data.data : [];
+    if (results.length === 0) {
+      return debug ? { track: null, debug: { provider: 'audius', resultCount: 0 } } : null;
+    }
+
+    const normalizedTitle = normalize(title);
+    const normalizedArtist = normalize(artist);
+    const titleTokens = tokenize(title);
+    const artistTokens = tokenize(artist);
+
+    const scored = results
+      .map((item) => {
+        const candTitle = normalize(item.title ?? '');
+        const candArtist = normalize(item.user?.name ?? item.user?.handle ?? '');
+        let score = 0;
+        if (candTitle === normalizedTitle) score += 12;
+        else if (candTitle.includes(normalizedTitle)) score += 7;
+        if (candArtist === normalizedArtist) score += 10;
+        else if (candArtist.includes(normalizedArtist)) score += 6;
+        score += titleTokens.filter((t) => candTitle.includes(t)).length * 2;
+        score += artistTokens.filter((t) => candArtist.includes(t)).length * 2;
+        if (candTitle.includes('remix') && !normalizedTitle.includes('remix')) score -= 4;
+        if (candTitle.includes('cover') && !normalizedTitle.includes('cover')) score -= 5;
+        return { item, score };
+      })
+      .sort((a, b) => b.score - a.score);
+
+    const best = scored[0];
+    // Require a strong title + artist match so we don't play the wrong track
+    if (!best || best.score < 10 || !best.item?.id) {
+      return debug
+        ? { track: null, debug: { provider: 'audius', resultCount: results.length, topScore: best?.score ?? 0 } }
+        : null;
+    }
+
+    const streamUrl = `${AUDIUS_HOST}/v1/tracks/${encodeURIComponent(best.item.id)}/stream?app_name=Uxxify`;
+    const track = {
+      id: `audius:${best.item.id}`,
+      title,
+      artist,
+      album: best.item.mood || best.item.genre || 'Uxxify Free',
+      duration: Number(best.item.duration ?? 0),
+      imageUrl: best.item.artwork?.['480x480'] || best.item.artwork?.['150x150'] || '',
+      audioUrl: streamUrl,
+      externalAudioUrl: streamUrl,
+      playbackType: 'full_audio',
+      sourceLabel: 'Ad-Free Full Audio',
+    };
+
+    return debug
+      ? { track, debug: { provider: 'audius', score: best.score, matchedTitle: best.item.title } }
+      : track;
+  } catch (error) {
+    return debug ? { track: null, debug: { provider: 'audius', error: String(error) } } : null;
+  }
 };
 
 const extractBracketedJson = (source, marker) => {
@@ -317,17 +529,18 @@ const scoreYouTubeMatch = ({ item, title, artist }) => {
   const artistTokens = tokenize(artist);
 
   let score = 0;
-  if (snippetTitle.includes(normalizedTitle)) score += 8;
+  if (snippetTitle === normalizedTitle) score += 12;
+  else if (snippetTitle.includes(normalizedTitle)) score += 8;
   if (snippetTitle.includes(normalizedArtist)) score += 5;
-  if (snippetChannel.includes(normalizedArtist)) score += 4;
-  if (snippetChannel.includes('topic')) score += 5;
+  if (snippetChannel.includes(normalizedArtist)) score += 6;
+  // Strongly prefer official YouTube Music auto-generated Topic channels
+  if (snippetChannel.includes('topic')) score += 12;
   if (snippetTitle.includes('official audio')) score += 6;
-  if (snippetTitle.includes('official video')) score += 3;
-  if (snippetTitle.includes('lyrics')) score -= 2;
-  if (snippetTitle.includes('live')) score -= 3;
-  if (snippetTitle.includes('remix')) score -= 2;
-  if (snippetTitle.includes('teaser')) score -= 3;
-  if (snippetTitle.includes('shorts')) score -= 4;
+  if (snippetTitle.includes('official video')) score -= 2;
+  if (snippetTitle.includes('lyrics')) score -= 3;
+  if (snippetTitle.includes('live')) score -= 4;
+  if (snippetTitle.includes('remix') && !normalizedTitle.includes('remix')) score -= 6;
+  if (BAD_VARIANT_REGEX.test(snippetTitle) && !BAD_VARIANT_REGEX.test(normalizedTitle)) score -= 20;
 
   score += titleTokens.filter((token) => snippetTitle.includes(token)).length * 2;
   score += artistTokens.filter((token) => snippetTitle.includes(token) || snippetChannel.includes(token)).length * 2;
@@ -483,6 +696,7 @@ const resolveYouTubeTrackWithFallback = async ({ title, artist, debug = false })
         'User-Agent':
           'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36',
         'Accept-Language': 'en-US,en;q=0.9',
+        Cookie: 'CONSENT=YES+1',
       },
     });
 
@@ -548,11 +762,42 @@ const resolveYouTubeTrackWithFallback = async ({ title, artist, debug = false })
       return debug ? { track: null, debug: debugInfo } : null;
     }
 
-    const bestCandidate = candidates.sort((left, right) => {
+    const wantVariant = BAD_VARIANT_REGEX.test(title);
+    const cleanBaseTitle = String(title ?? '')
+      .replace(/\([^)]*\)/g, ' ')
+      .replace(/\[[^\]]*\]/g, ' ')
+      .replace(/\b(feat|ft)\.?\b.*$/i, ' ')
+      .trim();
+    const titleTokens = tokenize(cleanBaseTitle);
+    const artistTokens = tokenize(artist);
+    const matchesTrack = (item) => {
+      const text = normalize(`${item?.snippet?.title ?? ''} ${item?.snippet?.channelTitle ?? ''}`);
+      if (!wantVariant && BAD_VARIANT_REGEX.test(text)) return false;
+      const titleHit = titleTokens.length === 0 || titleTokens.every((t) => text.includes(t));
+      const artistHit = artistTokens.length === 0 || artistTokens.some((t) => text.includes(t));
+      return titleHit && artistHit;
+    };
+
+    const strictCandidates = candidates.filter(matchesTrack);
+    const effectiveCandidates = strictCandidates.length > 0 ? strictCandidates : candidates.filter((item) => {
+      const text = normalize(`${item?.snippet?.title ?? ''}`);
+      return titleTokens.length === 0 || titleTokens.every((t) => text.includes(t));
+    });
+
+    if (effectiveCandidates.length === 0) {
+      return debug ? { track: null, debug: debugInfo } : null;
+    }
+
+    const sortedCandidates = effectiveCandidates.sort((left, right) => {
       const rightScore = scoreYouTubeMatch({ item: right, title, artist });
       const leftScore = scoreYouTubeMatch({ item: left, title, artist });
       return rightScore - leftScore;
-    })[0];
+    });
+    const bestCandidate = sortedCandidates[0];
+    const fallbackIds = sortedCandidates
+      .slice(1, 5)
+      .map((c) => c?.id?.videoId)
+      .filter(Boolean);
 
     const track = {
       id: `${title}-${artist}`.toLowerCase().replace(/\s+/g, '-'),
@@ -565,6 +810,9 @@ const resolveYouTubeTrackWithFallback = async ({ title, artist, debug = false })
         bestCandidate.snippet?.thumbnails?.medium?.url ??
         '',
       youtubeVideoId: bestCandidate.id.videoId,
+      youtubeFallbackIds: fallbackIds,
+      playbackType: 'youtube',
+      sourceLabel: 'Full Audio',
     };
 
     debugInfo.fallback.selected = {
@@ -766,24 +1014,66 @@ app.post('/api/recommendations/related', async (req, res) => {
   }
 });
 
+const cleanLyricsQuery = (value) =>
+  String(value ?? '')
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/\[[^\]]*\]/g, ' ')
+    .replace(/\b(feat|ft)\.?\b.*$/i, ' ')
+    .replace(/\s*-\s*(remaster|live|acoustic|radio edit|single version).*$/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
 app.get('/api/lyrics', async (req, res) => {
-  const artist = String(req.query.artist ?? '').trim();
-  const title = String(req.query.title ?? '').trim();
+  const artist = cleanLyricsQuery(req.query.artist ?? '');
+  const title = cleanLyricsQuery(req.query.title ?? '');
   if (!artist || !title) {
     return res.status(400).json({ error: 'Missing artist or title' });
   }
 
   try {
-    const response = await fetch(
-      `https://api.lyrics.ovh/v1/${encodeURIComponent(artist)}/${encodeURIComponent(title)}`
+    // 1. Try LRCLIB exact match (returns time-synced LRC + plain lyrics)
+    const exactRes = await fetch(
+      `https://lrclib.net/api/get?artist_name=${encodeURIComponent(artist)}&track_name=${encodeURIComponent(title)}`
     );
-
-    if (!response.ok) {
-      return res.status(404).json({ error: 'Lyrics not found' });
+    if (exactRes.ok) {
+      const data = await exactRes.json();
+      if (data?.syncedLyrics || data?.plainLyrics) {
+        return res.json({
+          lyrics: data.plainLyrics ?? '',
+          syncedLyrics: data.syncedLyrics ?? null,
+        });
+      }
     }
 
-    const data = await response.json();
-    res.json({ lyrics: data.lyrics ?? '' });
+    // 2. Try LRCLIB search fallback
+    const searchRes = await fetch(
+      `https://lrclib.net/api/search?q=${encodeURIComponent(`${title} ${artist}`)}`
+    );
+    if (searchRes.ok) {
+      const list = await searchRes.json();
+      const best = Array.isArray(list)
+        ? list.find((item) => item?.syncedLyrics) ?? list.find((item) => item?.plainLyrics)
+        : null;
+      if (best) {
+        return res.json({
+          lyrics: best.plainLyrics ?? '',
+          syncedLyrics: best.syncedLyrics ?? null,
+        });
+      }
+    }
+
+    // 3. Fallback to lyrics.ovh
+    const ovhRes = await fetch(
+      `https://api.lyrics.ovh/v1/${encodeURIComponent(artist)}/${encodeURIComponent(title)}`
+    );
+    if (ovhRes.ok) {
+      const data = await ovhRes.json();
+      if (data?.lyrics) {
+        return res.json({ lyrics: data.lyrics, syncedLyrics: null });
+      }
+    }
+
+    return res.status(404).json({ error: 'Lyrics not found' });
   } catch (error) {
     res.status(500).json({ error: 'Failed to fetch lyrics', details: String(error) });
   }
@@ -833,15 +1123,46 @@ app.post('/api/resolve-youtube-track', async (req, res) => {
       return;
     }
 
-    const youtubeResult = await resolveYouTubeTrackWithFallback({ title, artist, debug: true });
-    const youtubeTrack = youtubeResult.track ?? null;
+    // Run YouTube Music Songs + regular YouTube Audio search in parallel so we have
+    // embeddable fallback video IDs if a UMG/Sony Topic track blocks embedding (Error 150)
+    const [ytMusicResult, youtubeResult] = await Promise.all([
+      resolveYouTubeMusicTrack({ title, artist, debug: true }),
+      resolveYouTubeTrackWithFallback({ title, artist, debug: true }),
+    ]);
+
+    if (ytMusicResult?.track?.youtubeVideoId) {
+      // Interleave YouTube Music + regular YouTube lyric/audio IDs so if UMG/Sony blocks
+      // embedding on Topic tracks (Error 150), an embeddable full-length track plays next!
+      const ytHtmlIds = [
+        ...(youtubeResult?.track?.youtubeVideoId ? [youtubeResult.track.youtubeVideoId] : []),
+        ...(youtubeResult?.track?.youtubeFallbackIds ?? []),
+      ];
+      const ytmIds = ytMusicResult.track.youtubeFallbackIds ?? [];
+      const mergedFallbacks = [
+        ...ytHtmlIds.slice(0, 4),
+        ...ytmIds.slice(0, 4),
+        ...ytHtmlIds.slice(4),
+      ].filter((id, idx, arr) => id && id !== ytMusicResult.track.youtubeVideoId && arr.indexOf(id) === idx);
+
+      const finalTrack = {
+        ...ytMusicResult.track,
+        youtubeFallbackIds: mergedFallbacks.slice(0, 8),
+      };
+      await upsertTrackOverride({ title, artist, track: finalTrack });
+      console.log(`✅ YouTube Music resolve succeeded: videoId=${finalTrack.youtubeVideoId} (+${finalTrack.youtubeFallbackIds.length} fallbacks)`);
+      res.json({ track: finalTrack, error: null, debug: ytMusicResult.debug });
+      return;
+    }
+
+    const youtubeTrack = youtubeResult?.track ?? null;
     if (youtubeTrack?.youtubeVideoId) {
       await upsertTrackOverride({ title, artist, track: youtubeTrack });
-      console.log(`✅ YouTube resolve succeeded: videoId=${youtubeTrack.youtubeVideoId}`);
+      console.log(`✅ YouTube fallback resolve succeeded: videoId=${youtubeTrack.youtubeVideoId}`);
       res.json({ track: youtubeTrack, error: null, debug: youtubeResult.debug });
       return;
     }
 
+    // 3. Fallback: Jamendo if configured
     const jamendoResult = await resolveJamendoTrack({ title, artist, baseUrl, debug: true });
     const jamendoTrack = jamendoResult.track ?? null;
     if (jamendoTrack?.audioUrl) {
@@ -850,19 +1171,20 @@ app.post('/api/resolve-youtube-track', async (req, res) => {
         track: jamendoTrack,
         error: null,
         debug: {
-          youtube: youtubeResult.debug,
+          ytMusic: ytMusicResult?.debug,
           fullAudio: jamendoResult.debug,
         },
       });
       return;
     }
 
-    console.warn(`❌ YouTube/Jamendo resolve failed: returned null`);
+    console.warn(`❌ Full-track resolve failed: returned null`);
     res.json({
       track: null,
       error: 'No full-track source found.',
       debug: {
-        youtube: youtubeResult.debug,
+        ytMusic: ytMusicResult?.debug,
+        youtube: youtubeResult?.debug,
         fullAudio: jamendoResult.debug,
       },
     });
@@ -900,6 +1222,113 @@ app.post('/api/track-overrides/manual-youtube', async (req, res) => {
 
   const baseUrl = `${req.protocol}://${req.get('host')}`;
   res.status(201).json({ track: materializeTrackOverride(override, baseUrl) });
+});
+
+const extractSpotifyPlaylistId = (input) => {
+  const str = String(input ?? '').trim();
+  const match = str.match(/playlist\/([a-zA-Z0-9]{22})/) || str.match(/^spotify:playlist:([a-zA-Z0-9]{22})$/) || str.match(/^([a-zA-Z0-9]{22})$/);
+  return match?.[1] ?? null;
+};
+
+app.post('/api/import/spotify-playlist', async (req, res) => {
+  const { url } = req.body ?? {};
+  const playlistId = extractSpotifyPlaylistId(url);
+  if (!playlistId) {
+    return res.status(400).json({ error: 'Please paste a valid Spotify playlist URL.' });
+  }
+
+  try {
+    const baseUrl = `${req.protocol}://${req.get('host')}`;
+    const embedRes = await fetch(`https://open.spotify.com/embed/playlist/${playlistId}`, {
+      headers: {
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36',
+      },
+    });
+
+    if (!embedRes.ok) {
+      return res.status(404).json({ error: 'Could not load that Spotify playlist. Make sure it is public.' });
+    }
+
+    const html = await embedRes.text();
+    const nextDataMatch = html.match(/<script id="__NEXT_DATA__" type="application\/json">([\s\S]*?)<\/script>/);
+    if (!nextDataMatch?.[1]) {
+      return res.status(422).json({ error: 'Unable to parse Spotify playlist metadata.' });
+    }
+
+    const nextData = JSON.parse(nextDataMatch[1]);
+    const entity = nextData?.props?.pageProps?.state?.data?.entity;
+    if (!entity || !Array.isArray(entity.trackList)) {
+      return res.status(404).json({ error: 'No tracks found in that Spotify playlist.' });
+    }
+
+    const name = entity.name || entity.title || 'Imported Spotify Playlist';
+    const imageUrl = entity.coverArt?.sources?.[0]?.url || '';
+    const rawTracks = entity.trackList;
+
+    // Resolve each track in small parallel batches against iTunes for cover art & instant preview
+    const resolvedTracks = [];
+    const batchSize = 6;
+    for (let i = 0; i < rawTracks.length; i += batchSize) {
+      const batch = rawTracks.slice(i, i + batchSize);
+      const settled = await Promise.allSettled(
+        batch.map(async (item, idx) => {
+          const title = String(item.title || '').trim();
+          const artist = String(item.subtitle || '').replace(/\u00a0/g, ' ').trim();
+          const duration = Math.floor(Number(item.duration || 0) / 1000);
+          const fallbackTrack = {
+            id: `sp-import-${playlistId}-${i + idx}`,
+            title: title || 'Unknown Track',
+            artist: artist || 'Unknown Artist',
+            album: name,
+            duration,
+            imageUrl,
+            spotifyUri: item.uri || undefined,
+            playbackType: 'preview',
+            sourceLabel: 'Imported from Spotify',
+          };
+
+          if (!title) return fallbackTrack;
+
+          try {
+            const matches = await searchItunesTracks(`${title} ${artist}`, baseUrl, 3);
+            const match = matches[0];
+            if (match) {
+              return {
+                ...match,
+                title,
+                artist: artist || match.artist,
+                duration: duration || match.duration,
+                spotifyUri: item.uri || undefined,
+                sourceLabel: 'Imported from Spotify',
+              };
+            }
+          } catch {
+            // keep fallback metadata
+          }
+          return fallbackTrack;
+        })
+      );
+
+      settled.forEach((result) => {
+        if (result.status === 'fulfilled' && result.value) {
+          resolvedTracks.push(result.value);
+        }
+      });
+    }
+
+    res.json({
+      playlist: {
+        name,
+        description: `Imported from Spotify (${resolvedTracks.length} tracks)`,
+        imageUrl,
+        tracks: resolvedTracks,
+      },
+    });
+  } catch (error) {
+    console.error('Spotify playlist import failed:', error);
+    res.status(500).json({ error: 'Failed to import Spotify playlist.', details: String(error) });
+  }
 });
 
 app.get('/api/playlists', async (req, res) => {

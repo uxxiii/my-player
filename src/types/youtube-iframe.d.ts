@@ -9,6 +9,7 @@ declare namespace YT {
     getCurrentTime(): number;
     getDuration(): number;
     setVolume(volume: number): void;
+    setPlaybackRate?(suggestedRate: number): void;
     destroy(): void;
   }
 

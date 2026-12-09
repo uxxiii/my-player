@@ -2,85 +2,117 @@
 @tailwind components;
 @tailwind utilities;
 
-* {
-  @apply transition-colors duration-200;
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    font-family: 'DM Sans', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    background-color: #000000;
+    color: #ffffff;
+  }
 }
 
-body {
-  @apply bg-dark-bg text-white;
-}
-
-html,
-body,
-#root {
-  height: 100%;
-}
-
-/* Custom scrollbar */
+/* Minimal Spotify-style scrollbar */
 ::-webkit-scrollbar {
   width: 8px;
+  height: 8px;
 }
 
 ::-webkit-scrollbar-track {
-  @apply bg-dark-bg;
+  background: transparent;
 }
 
 ::-webkit-scrollbar-thumb {
-  @apply bg-blue-primary rounded-full;
+  background: rgba(255, 255, 255, 0.16);
+  border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  @apply bg-blue-secondary;
+  background: rgba(255, 255, 255, 0.32);
 }
 
-/* Glassmorphism effect */
-.glass {
-  @apply bg-white/10 backdrop-blur-md border border-white/20;
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
 }
 
-/* Music player styles */
-.player-container {
-  @apply fixed bottom-0 left-0 right-0 z-50 border-t border-dark-border bg-dark-card/95 backdrop-blur-xl;
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }
 
-/* Playlist item hover */
-.playlist-item {
-  @apply p-3 rounded-lg cursor-pointer hover:bg-dark-border transition-colors;
-}
-
-/* Button styles */
-.btn-primary {
-  @apply bg-blue-primary hover:bg-blue-secondary text-white px-4 py-2 rounded-lg font-semibold transition-colors;
-}
-
-.btn-secondary {
-  @apply bg-dark-card hover:bg-dark-border text-white px-4 py-2 rounded-lg font-semibold transition-colors border border-dark-border;
-}
-
-/* Sidebar styles */
-.sidebar {
-  @apply relative h-full overflow-y-auto border-r border-dark-border bg-dark-card;
-}
-
-/* Main content area */
+/* Layout primitives */
 .main-content {
-  @apply flex-1 overflow-y-auto pb-8;
+  @apply flex-1 overflow-y-auto pb-10;
+}
+
+.playlist-item {
+  @apply rounded-xl p-2 transition-colors duration-150 hover:bg-[#1F1F1F];
 }
 
 .app-resize-handle {
-  @apply relative z-20 h-full w-3 shrink-0 items-center justify-center bg-transparent transition-colors touch-none;
-}
-
-.app-resize-handle:hover,
-.app-resize-handle:focus-visible {
-  @apply bg-white/[0.03] outline-none;
+  @apply relative z-20 h-full w-2 shrink-0 items-center justify-center bg-transparent transition-colors touch-none;
 }
 
 .app-resize-handle__line {
-  @apply h-16 w-px rounded-full bg-white/10 transition-colors;
+  @apply h-full w-[1px] bg-transparent transition-colors duration-150;
 }
 
 .app-resize-handle:hover .app-resize-handle__line,
 .app-resize-handle:focus-visible .app-resize-handle__line {
-  @apply bg-blue-primary;
+  @apply bg-white/30;
+}
+
+/* Playing Equalizer */
+@keyframes eq-bounce {
+  0%, 100% {
+    transform: scaleY(0.25);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.eq-bar {
+  transform-origin: bottom;
+  animation: eq-bounce 0.85s ease-in-out infinite;
+}
+
+.eq-bar-2 {
+  animation-delay: 0.2s;
+  animation-duration: 0.7s;
+}
+
+.eq-bar-3 {
+  animation-delay: 0.35s;
+  animation-duration: 1s;
+}
+
+/* Clean Spotify range slider */
+input[type='range'].uxx-range {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+}
+
+input[type='range'].uxx-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  height: 12px;
+  width: 12px;
+  border-radius: 9999px;
+  background: #ffffff;
+  cursor: pointer;
+  margin-top: -4px;
+  opacity: 0;
+  transition: opacity 0.15s ease, transform 0.15s ease;
+}
+
+input[type='range'].uxx-range:hover::-webkit-slider-thumb {
+  opacity: 1;
+  transform: scale(1.1);
+}
+
+input[type='range'].uxx-range::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 9999px;
 }

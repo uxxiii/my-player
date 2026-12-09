@@ -1,305 +1,417 @@
 import React, { useState } from 'react';
-import { Clock3, Disc3, FileText, Loader2, Music, Radio, X } from 'lucide-react';
+import {
+  GripVertical,
+  Heart,
+  Link2,
+  Music,
+  Play,
+  Radio,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { useMusic } from '../context/MusicContext';
-import { api } from '../lib/api';
-
-interface LyricsModalProps {
-  isOpen: boolean;
-  lyrics: string | null;
-  loading: boolean;
-  error: string;
-  onClose: () => void;
-}
-
-const LyricsModal: React.FC<LyricsModalProps> = ({ isOpen, lyrics, loading, error, onClose }) => {
-  if (!isOpen) return null;
-
-  return (
-    <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 backdrop-blur-sm">
-      <div className="w-full max-w-2xl max-h-[80vh] bg-dark-card border border-dark-border rounded-2xl p-6 flex flex-col">
-        <div className="flex items-center justify-between mb-4">
-          <h2 className="text-2xl font-bold text-white">Lyrics</h2>
-          <button
-            onClick={onClose}
-            className="p-1 rounded-lg text-gray-400 hover:text-white transition-colors"
-          >
-            <X size={24} />
-          </button>
-        </div>
-
-        <div className="flex-1 overflow-y-auto">
-          {loading && (
-            <div className="flex items-center justify-center h-full">
-              <Loader2 className="animate-spin text-blue-primary" size={32} />
-            </div>
-          )}
-          {error && (
-            <div className="flex items-center justify-center h-full text-red-400">
-              {error}
-            </div>
-          )}
-          {lyrics && !loading && (
-            <pre className="whitespace-pre-wrap break-words text-gray-200 leading-8 font-mono">
-              {lyrics}
-            </pre>
-          )}
-        </div>
-      </div>
-    </div>
-  );
-};
+import { formatDuration } from '../lib/format';
+import { Equalizer } from './Equalizer';
+import { SyncedLyricsView } from './SyncedLyricsView';
 
 export const NowPlayingPanel: React.FC = () => {
-  const { playerState, recentScrobbles, saveManualYouTubeSource, playTrack } = useMusic();
-  const [lyrics, setLyrics] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
-  const [showLyricsModal, setShowLyricsModal] = useState(false);
+  const {
+    playerState,
+    recentScrobbles,
+    saveManualYouTubeSource,
+    playTrack,
+    playFromQueue,
+    playFromUserQueue,
+    removeFromQueue,
+    removeFromUserQueue,
+    reorderUserQueue,
+    clearUserQueue,
+    startTrackRadio,
+    likedTracks,
+    toggleLikeTrack,
+    rightPanelTab,
+    setRightPanelTab,
+    setRightPanelOpen,
+  } = useMusic();
+
+  const [showFixSource, setShowFixSource] = useState(false);
   const [manualYoutubeUrl, setManualYoutubeUrl] = useState('');
   const [manualSourceSaving, setManualSourceSaving] = useState(false);
   const [manualSourceMessage, setManualSourceMessage] = useState('');
+  const [dragIndex, setDragIndex] = useState<number | null>(null);
+  const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
 
   const track = playerState.currentTrack;
-  const upcomingTracks = playerState.queue.slice(playerState.currentIndex + 1, playerState.currentIndex + 6);
-  const isFullTrack =
-    !!track?.youtubeVideoId || track?.playbackType === 'full_audio' || playerState.playbackMode === 'youtube';
-
-  const formatTime = (time: number) => {
-    if (!time || Number.isNaN(time)) return '0:00';
-    const minutes = Math.floor(time / 60);
-    const seconds = Math.floor(time % 60);
-    return `${minutes}:${String(seconds).padStart(2, '0')}`;
-  };
-
-  const formatPlayedAt = (value: string) =>
-    new Date(value).toLocaleTimeString([], {
-      hour: 'numeric',
-      minute: '2-digit',
-    });
-
-  const handleLoadLyrics = async () => {
-    if (!track) return;
-    setLoading(true);
-    setError('');
-    setShowLyricsModal(true);
-    try {
-      const response = await api.getLyrics(track.artist, track.title);
-      setLyrics(response.lyrics || 'Lyrics not available for this track.');
-    } catch (err) {
-      setLyrics(null);
-      setError('Lyrics not available for this track.');
-      console.error('Lyrics fetch failed:', err);
-    } finally {
-      setLoading(false);
-    }
-  };
+  const userQueue = playerState.userQueue;
+  const contextTracks = playerState.queue.slice(playerState.currentIndex + 1);
+  const nextUpTrack = userQueue[0] ?? contextTracks[0];
+  const isFavorite = track ? likedTracks.some((item) => item.id === track.id) : false;
 
   const handleSaveManualSource = async () => {
     if (!track || !manualYoutubeUrl.trim()) return;
 
     setManualSourceSaving(true);
     setManualSourceMessage('');
-
     try {
       const updatedTrack = await saveManualYouTubeSource(track, manualYoutubeUrl.trim());
       setManualYoutubeUrl('');
-      setManualSourceMessage('Saved. Replaying from your YouTube link.');
+      setManualSourceMessage('Saved! Replaying from your link.');
       playTrack(updatedTrack);
-    } catch (err) {
-      console.error('Manual YouTube source save failed:', err);
-      setManualSourceMessage('Could not save that YouTube link. Paste a full YouTube URL or video ID.');
+    } catch {
+      setManualSourceMessage('Paste a valid YouTube URL or video ID.');
     } finally {
       setManualSourceSaving(false);
     }
   };
 
   return (
-    <>
-      <aside className="h-full w-full overflow-hidden border-l border-dark-border bg-dark-card/95 backdrop-blur-xl">
-        <div className="flex h-full flex-col">
-          <div className="border-b border-dark-border px-6 pb-4 pt-6">
-            <div className="mb-2 text-xs uppercase tracking-[0.25em] text-gray-500">Now Playing</div>
-            <h2 className="text-lg font-semibold text-white">Details & Scrobble</h2>
-          </div>
+    <aside className="flex h-full w-full flex-col bg-[#121212]">
+      {/* Header Tabs */}
+      <div className="flex items-center justify-between px-4 py-3">
+        <div className="flex items-center gap-1">
+          {(
+            [
+              { id: 'now', label: 'Now playing' },
+              { id: 'queue', label: userQueue.length > 0 ? `Queue (${userQueue.length})` : 'Queue' },
+              { id: 'lyrics', label: 'Lyrics' },
+            ] as const
+          ).map(({ id, label }) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setRightPanelTab(id)}
+              className={`rounded-full px-3 py-1 text-xs font-bold transition-colors ${
+                rightPanelTab === id
+                  ? 'bg-white text-black'
+                  : 'text-[#A7A7A7] hover:bg-[#232323] hover:text-white'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
 
-          <div className="flex-1 space-y-5 overflow-y-auto px-6 py-5">
+        <button
+          type="button"
+          onClick={() => setRightPanelOpen(false)}
+          className="flex h-7 w-7 items-center justify-center rounded-full text-[#A7A7A7] hover:bg-[#232323] hover:text-white"
+          title="Close"
+        >
+          <X size={16} />
+        </button>
+      </div>
+
+      {/* Body */}
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-5 no-scrollbar">
+        {/* NOW PLAYING */}
+        {rightPanelTab === 'now' && (
+          <>
             {track ? (
-              <>
-                <section className="rounded-[2rem] border border-white/10 bg-white/[0.03] p-4">
-                  <div className="mb-4">
-                    {track.imageUrl ? (
-                      <img
-                        src={track.imageUrl}
-                        alt={track.title}
-                        className="h-72 w-full rounded-[1.75rem] object-cover shadow-xl shadow-black/20"
-                      />
-                    ) : (
-                      <div className="flex h-72 w-full items-center justify-center rounded-[1.75rem] bg-dark-border text-blue-primary">
-                        <Music size={48} />
-                      </div>
-                    )}
-                  </div>
-                  <h3 className="truncate text-xl font-bold text-white">{track.title}</h3>
-                  <p className="truncate text-gray-400">{track.artist}</p>
-                  <p className="mt-1 truncate text-sm text-gray-500">{track.album}</p>
-
-                  <div className="mt-4 flex flex-wrap gap-2">
-                    <span className="rounded-full border border-white/10 bg-white/[0.04] px-3 py-1 text-xs text-gray-300">
-                      Live {formatTime(playerState.currentTime)}
-                    </span>
-                    <span className="rounded-full border border-white/10 bg-white/[0.04] px-3 py-1 text-xs text-gray-300">
-                      {isFullTrack ? 'Full track' : 'Preview'}
-                    </span>
-                    {track.sourceLabel && (
-                      <span className="rounded-full border border-white/10 bg-white/[0.04] px-3 py-1 text-xs text-gray-300">
-                        {track.sourceLabel}
-                      </span>
-                    )}
-                  </div>
-                </section>
-
-                <section className="rounded-[1.75rem] border border-white/10 bg-white/[0.03] p-4">
-                  <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-white">
-                    <Disc3 size={16} className="text-blue-primary" />
-                    <span>Track Details</span>
-                  </div>
-                  <div className="space-y-3 text-sm">
-                    <div className="flex items-center justify-between gap-3 text-gray-300">
-                      <span className="text-gray-500">Duration</span>
-                      <span>{formatTime(playerState.duration || track.duration)}</span>
+              <div className="space-y-4">
+                <div className="overflow-hidden rounded-xl bg-[#181818]">
+                  {track.imageUrl ? (
+                    <img
+                      src={track.imageUrl}
+                      alt={track.title}
+                      className="aspect-square w-full object-cover"
+                    />
+                  ) : (
+                    <div className="flex aspect-square w-full items-center justify-center bg-[#282828] text-[#A7A7A7]">
+                      <Music size={48} />
                     </div>
-                    <div className="flex items-center justify-between gap-3 text-gray-300">
-                      <span className="text-gray-500">Now at</span>
-                      <span>{formatTime(playerState.currentTime)}</span>
-                    </div>
+                  )}
+                </div>
+
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <h3 className="font-display truncate text-xl font-bold text-white">
+                      {track.title}
+                    </h3>
+                    <p className="truncate text-sm text-[#A7A7A7]">{track.artist}</p>
                   </div>
                   <button
                     type="button"
-                    onClick={handleLoadLyrics}
-                    className="mt-4 inline-flex h-11 w-11 items-center justify-center rounded-2xl bg-blue-primary text-white transition-colors hover:bg-blue-secondary"
-                    title="Open lyrics"
+                    onClick={() => toggleLikeTrack(track)}
+                    className={`mt-0.5 shrink-0 p-1.5 ${
+                      isFavorite ? 'text-[#1ED760]' : 'text-[#A7A7A7] hover:text-white'
+                    }`}
                   >
-                    <FileText size={18} />
+                    <Heart size={18} fill={isFavorite ? 'currentColor' : 'none'} />
                   </button>
+                </div>
 
-                  <div className="mt-4 rounded-2xl border border-white/10 bg-black/10 p-3">
-                    <p className="text-xs uppercase tracking-[0.2em] text-gray-500">Fix Full Track</p>
-                    <p className="mt-2 text-sm text-gray-400">
-                      Paste a YouTube link once and MyPlayer will remember it for this song.
-                    </p>
-                    <div className="mt-3 flex flex-col gap-2">
-                      <input
-                        type="text"
-                        value={manualYoutubeUrl}
-                        onChange={(event) => setManualYoutubeUrl(event.target.value)}
-                        placeholder="Paste YouTube URL or video ID"
-                        className="rounded-xl border border-white/10 bg-dark-card px-3 py-2 text-sm text-white outline-none transition-colors focus:border-blue-primary"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => void handleSaveManualSource()}
-                        disabled={!track || manualSourceSaving || !manualYoutubeUrl.trim()}
-                        className="rounded-xl bg-blue-primary px-3 py-2 text-sm font-semibold text-white transition-colors hover:bg-blue-secondary disabled:cursor-not-allowed disabled:bg-white/10 disabled:text-gray-500"
-                      >
-                        {manualSourceSaving ? 'Saving...' : 'Save YouTube Source'}
-                      </button>
-                    </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {track.sourceLabel && (
+                    <span className="rounded-full bg-[#232323] px-2.5 py-1 text-[11px] font-medium text-[#B3B3B3]">
+                      {track.sourceLabel}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => void startTrackRadio(track)}
+                    className="inline-flex items-center gap-1 rounded-full bg-[#232323] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#2E2E2E]"
+                  >
+                    <Radio size={11} className="text-[#1ED760]" />
+                    <span>Song radio</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowFixSource((prev) => !prev)}
+                    className="inline-flex items-center gap-1 rounded-full bg-[#232323] px-2.5 py-1 text-[11px] font-medium text-[#B3B3B3] hover:text-white"
+                  >
+                    <Link2 size={11} />
+                    <span>Fix audio</span>
+                  </button>
+                </div>
+
+                {showFixSource && (
+                  <div className="space-y-2 rounded-xl bg-[#181818] p-3">
+                    <input
+                      type="text"
+                      value={manualYoutubeUrl}
+                      onChange={(event) => setManualYoutubeUrl(event.target.value)}
+                      placeholder="Paste YouTube URL or video ID"
+                      className="w-full rounded-md bg-[#242424] px-3 py-2 text-xs text-white outline-none focus:ring-1 focus:ring-white/30"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => void handleSaveManualSource()}
+                      disabled={manualSourceSaving || !manualYoutubeUrl.trim()}
+                      className="w-full rounded-full bg-[#1ED760] py-1.5 text-xs font-bold text-black disabled:opacity-40"
+                    >
+                      {manualSourceSaving ? 'Saving...' : 'Save link'}
+                    </button>
                     {manualSourceMessage && (
-                      <p className="mt-2 text-sm text-gray-400">{manualSourceMessage}</p>
+                      <p className="text-[11px] text-[#1ED760]">{manualSourceMessage}</p>
                     )}
                   </div>
-                </section>
+                )}
 
-                <section className="rounded-[1.75rem] border border-white/10 bg-white/[0.03] p-4">
-                  <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-white">
-                    <Radio size={16} className="text-blue-primary" />
-                    <span>Scrobble</span>
+                {/* Next in queue card */}
+                {nextUpTrack && (
+                  <div className="rounded-xl bg-[#181818] p-3.5">
+                    <div className="mb-2.5 flex items-center justify-between">
+                      <span className="text-xs font-bold text-white">Next in queue</span>
+                      <button
+                        type="button"
+                        onClick={() => setRightPanelTab('queue')}
+                        className="text-xs font-semibold text-[#A7A7A7] hover:text-white hover:underline"
+                      >
+                        Open queue
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        userQueue.length > 0
+                          ? playFromUserQueue(0)
+                          : playFromQueue(playerState.currentIndex + 1)
+                      }
+                      className="flex w-full items-center gap-3 rounded-md p-1 text-left hover:bg-white/[0.06]"
+                    >
+                      <img
+                        src={nextUpTrack.imageUrl}
+                        alt={nextUpTrack.title}
+                        className="h-10 w-10 rounded object-cover"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-medium text-white">{nextUpTrack.title}</p>
+                        <p className="truncate text-xs text-[#A7A7A7]">{nextUpTrack.artist}</p>
+                      </div>
+                    </button>
                   </div>
-                  <div className="space-y-3">
-                    {recentScrobbles.length > 0 ? (
-                      recentScrobbles.map((entry, index) => (
-                        <div
+                )}
+
+                {/* Recently Played */}
+                {recentScrobbles.length > 0 && (
+                  <div className="rounded-xl bg-[#181818] p-3.5">
+                    <p className="mb-2.5 text-xs font-bold text-white">Recently played</p>
+                    <div className="space-y-1">
+                      {recentScrobbles.slice(0, 5).map((entry) => (
+                        <button
                           key={entry.id}
-                          className="flex items-center gap-3 rounded-2xl border border-white/5 bg-black/10 px-3 py-2"
+                          type="button"
+                          onClick={() => playTrack(entry.track)}
+                          className="flex w-full items-center gap-2.5 rounded-md p-1.5 text-left hover:bg-white/[0.06]"
                         >
                           <img
                             src={entry.track.imageUrl}
                             alt={entry.track.title}
-                            className="h-11 w-11 rounded-xl object-cover"
+                            className="h-9 w-9 rounded object-cover"
                           />
                           <div className="min-w-0 flex-1">
-                            <p className="truncate text-sm font-semibold text-white">{entry.track.title}</p>
-                            <p className="truncate text-xs text-gray-400">{entry.track.artist}</p>
+                            <p className="truncate text-xs font-medium text-white">{entry.track.title}</p>
+                            <p className="truncate text-[11px] text-[#A7A7A7]">{entry.track.artist}</p>
                           </div>
-                          <div className="shrink-0 text-right text-xs text-gray-500">
-                            <div>{index === 0 ? 'Live now' : formatPlayedAt(entry.playedAt)}</div>
-                            <div className="mt-1 inline-flex items-center gap-1">
-                              <Clock3 size={12} />
-                              <span>{formatTime(entry.track.duration)}</span>
-                            </div>
-                          </div>
-                        </div>
-                      ))
-                    ) : (
-                      <p className="text-sm text-gray-400">Start playing tracks to build your scrobble list.</p>
-                    )}
-                  </div>
-                </section>
-
-                <section className="rounded-[1.75rem] border border-white/10 bg-white/[0.03] p-4">
-                  <div className="mb-3 flex items-center justify-between gap-3 text-sm font-semibold text-white">
-                    <div className="flex items-center gap-2">
-                      <Disc3 size={16} className="text-blue-primary" />
-                      <span>Up Next</span>
-                    </div>
-                    <span className="text-xs text-gray-500">{Math.max(playerState.queue.length - playerState.currentIndex - 1, 0)} queued</span>
-                  </div>
-
-                  {upcomingTracks.length > 0 ? (
-                    <div className="space-y-2">
-                      {upcomingTracks.map((upcomingTrack, index) => (
-                        <div
-                          key={`${upcomingTrack.id}-${index}`}
-                          className="flex items-center gap-3 rounded-2xl border border-white/5 bg-black/10 px-3 py-2"
-                        >
-                          <img
-                            src={upcomingTrack.imageUrl}
-                            alt={upcomingTrack.title}
-                            className="h-10 w-10 rounded-xl object-cover"
-                          />
-                          <div className="min-w-0 flex-1">
-                            <p className="truncate text-sm font-semibold text-white">{upcomingTrack.title}</p>
-                            <p className="truncate text-xs text-gray-400">{upcomingTrack.artist}</p>
-                          </div>
-                          <span className="text-xs text-gray-500">{playerState.currentIndex + index + 2}</span>
-                        </div>
+                        </button>
                       ))}
                     </div>
-                  ) : (
-                    <p className="text-sm text-gray-400">Queue a track to preview what plays next.</p>
-                  )}
-                </section>
-              </>
+                  </div>
+                )}
+              </div>
             ) : (
-              <div className="flex h-full flex-col items-center justify-center text-center text-gray-400">
-                <div className="mb-4 flex h-24 w-24 items-center justify-center rounded-[2rem] bg-dark-border text-blue-primary">
-                  <Music size={36} />
-                </div>
-                <p className="mb-2 font-semibold text-white">Select a track to see details</p>
-                <p className="max-w-xs text-sm">This panel will show artwork, lyrics, and your latest scrobbles.</p>
+              <div className="flex h-64 flex-col items-center justify-center text-center text-sm text-[#A7A7A7]">
+                Play a track to see artwork, queue, and lyrics.
               </div>
             )}
-          </div>
-        </div>
-      </aside>
+          </>
+        )}
 
-      <LyricsModal
-        isOpen={showLyricsModal}
-        lyrics={lyrics}
-        loading={loading}
-        error={error}
-        onClose={() => setShowLyricsModal(false)}
-      />
-    </>
+        {/* SPOTIFY TWO-TIER QUEUE */}
+        {rightPanelTab === 'queue' && (
+          <div className="space-y-5">
+            {track && (
+              <div>
+                <p className="mb-2 text-xs font-bold text-[#A7A7A7]">Now playing</p>
+                <div className="flex items-center gap-3 rounded-md bg-[#181818] p-2">
+                  <img src={track.imageUrl} alt={track.title} className="h-10 w-10 rounded object-cover" />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-medium text-[#1ED760]">{track.title}</p>
+                    <p className="truncate text-xs text-[#A7A7A7]">{track.artist}</p>
+                  </div>
+                  {playerState.isPlaying && <Equalizer />}
+                </div>
+              </div>
+            )}
+
+            {/* Tier 1: Manual User Queue (Drag-and-drop reorderable!) */}
+            {userQueue.length > 0 && (
+              <div>
+                <div className="mb-2 flex items-center justify-between">
+                  <p className="text-xs font-bold text-white">Next in queue</p>
+                  <button
+                    type="button"
+                    onClick={clearUserQueue}
+                    className="rounded-full border border-white/20 px-2.5 py-0.5 text-[11px] font-semibold text-white hover:border-white"
+                  >
+                    Clear queue
+                  </button>
+                </div>
+
+                <div className="space-y-1">
+                  {userQueue.map((item, idx) => (
+                    <div
+                      key={`uq-${item.id}-${idx}`}
+                      draggable
+                      onDragStart={() => setDragIndex(idx)}
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        setDragOverIndex(idx);
+                      }}
+                      onDragLeave={() => setDragOverIndex(null)}
+                      onDrop={() => {
+                        if (dragIndex !== null && dragIndex !== idx) {
+                          reorderUserQueue(dragIndex, idx);
+                        }
+                        setDragIndex(null);
+                        setDragOverIndex(null);
+                      }}
+                      onDragEnd={() => {
+                        setDragIndex(null);
+                        setDragOverIndex(null);
+                      }}
+                      className={`group flex items-center gap-2 rounded-md p-1.5 transition-colors hover:bg-white/[0.08] ${
+                        dragOverIndex === idx ? 'border-t-2 border-[#1ED760]' : ''
+                      }`}
+                    >
+                      <span className="cursor-grab text-[#727272] hover:text-white active:cursor-grabbing">
+                        <GripVertical size={14} />
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => playFromUserQueue(idx)}
+                        className="relative h-9 w-9 shrink-0 overflow-hidden rounded"
+                      >
+                        <img src={item.imageUrl} alt={item.title} className="h-full w-full object-cover" />
+                        <span className="absolute inset-0 flex items-center justify-center bg-black/55 opacity-0 group-hover:opacity-100">
+                          <Play size={13} fill="currentColor" className="text-white" />
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => playFromUserQueue(idx)}
+                        className="min-w-0 flex-1 text-left"
+                      >
+                        <p className="truncate text-sm font-medium text-white">{item.title}</p>
+                        <p className="truncate text-xs text-[#A7A7A7]">{item.artist}</p>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => removeFromUserQueue(idx)}
+                        className="p-1 text-[#A7A7A7] opacity-0 hover:text-red-400 group-hover:opacity-100"
+                        title="Remove"
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Tier 2: Context / Radio Queue */}
+            <div>
+              <div className="mb-2 flex items-center justify-between">
+                <p className="truncate text-xs font-bold text-[#A7A7A7]">
+                  Next from: <span className="text-white">{playerState.queueSource}</span>
+                </p>
+              </div>
+
+              {contextTracks.length > 0 ? (
+                <div className="space-y-1">
+                  {contextTracks.slice(0, 20).map((item, offset) => {
+                    const actualIndex = playerState.currentIndex + 1 + offset;
+                    return (
+                      <div
+                        key={`cq-${item.id}-${actualIndex}`}
+                        className="group flex items-center gap-2.5 rounded-md p-1.5 hover:bg-white/[0.08]"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => playFromQueue(actualIndex)}
+                          className="relative h-9 w-9 shrink-0 overflow-hidden rounded"
+                        >
+                          <img src={item.imageUrl} alt={item.title} className="h-full w-full object-cover" />
+                          <span className="absolute inset-0 flex items-center justify-center bg-black/55 opacity-0 group-hover:opacity-100">
+                            <Play size={13} fill="currentColor" className="text-white" />
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => playFromQueue(actualIndex)}
+                          className="min-w-0 flex-1 text-left"
+                        >
+                          <p className="truncate text-sm font-medium text-white">{item.title}</p>
+                          <p className="truncate text-xs text-[#A7A7A7]">{item.artist}</p>
+                        </button>
+                        <span className="text-[11px] tabular-nums text-[#A7A7A7] group-hover:hidden">
+                          {formatDuration(item.duration)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => removeFromQueue(actualIndex)}
+                          className="hidden p-1 text-[#A7A7A7] hover:text-red-400 group-hover:inline-flex"
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <p className="py-6 text-center text-xs text-[#A7A7A7]">
+                  {userQueue.length > 0
+                    ? 'Autoplay will pick similar songs after your queue.'
+                    : 'Add songs to your queue or start a track to build Up Next.'}
+                </p>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* LYRICS */}
+        {rightPanelTab === 'lyrics' && <SyncedLyricsView variant="panel" />}
+      </div>
+    </aside>
   );
 };

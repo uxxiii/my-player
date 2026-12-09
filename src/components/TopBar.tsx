@@ -1,95 +1,163 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { Home, Search, Settings, UserCircle, LogOut, Menu } from 'lucide-react';
+import {
+  ChevronLeft,
+  ChevronRight,
+  LogOut,
+  Menu,
+  Search,
+  Settings,
+  X,
+} from 'lucide-react';
 import { useMusic } from '../context/MusicContext';
 
 interface TopBarProps {
   onToggleSidebar: () => void;
 }
 
+const SearchBarForm: React.FC<{ initialQuery: string; onClearRoute: () => void }> = ({
+  initialQuery,
+  onClearRoute,
+}) => {
+  const navigate = useNavigate();
+  const [query, setQuery] = useState(initialQuery);
+
+  const handleSubmit = (event: React.FormEvent) => {
+    event.preventDefault();
+    const trimmed = query.trim();
+    navigate(trimmed ? `/search?q=${encodeURIComponent(trimmed)}` : '/search');
+  };
+
+  return (
+    <form onSubmit={handleSubmit} className="relative flex-1 max-w-md">
+      <Search
+        size={17}
+        className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[#B3B3B3]"
+      />
+      <input
+        name="q"
+        value={query}
+        onChange={(event) => setQuery(event.target.value)}
+        placeholder="What do you want to play?"
+        className="h-10 w-full rounded-full bg-[#242424] pl-10 pr-9 text-sm text-white placeholder-[#A7A7A7] outline-none transition-all hover:bg-[#2A2A2A] focus:bg-[#2A2A2A] focus:ring-2 focus:ring-white"
+      />
+      {query && (
+        <button
+          type="button"
+          onClick={() => {
+            setQuery('');
+            onClearRoute();
+          }}
+          className="absolute right-3 top-1/2 -translate-y-1/2 text-[#B3B3B3] hover:text-white"
+          title="Clear"
+        >
+          <X size={15} />
+        </button>
+      )}
+    </form>
+  );
+};
+
 export const TopBar: React.FC<TopBarProps> = ({ onToggleSidebar }) => {
   const location = useLocation();
   const navigate = useNavigate();
-  const { user, setUser } = useMusic();
+  const { user, signOutAll, isSpotifyConnected } = useMusic();
   const routeQuery = new URLSearchParams(location.search).get('q') ?? '';
 
-  const handleSearchSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const formData = new FormData(e.currentTarget as HTMLFormElement);
-    const query = String(formData.get('q') ?? '').trim();
-    navigate(`/search?q=${encodeURIComponent(query)}`);
-  };
-
-  const handleLogout = () => {
-    setUser(null);
+  const handleLogout = async () => {
+    await signOutAll();
     navigate('/login');
   };
 
   return (
-    <header className="h-16 border-b border-dark-border bg-dark-card/95 backdrop-blur-sm px-4 md:px-6 flex items-center justify-between gap-2 md:gap-4">
-      {/* Hamburger Menu for Mobile */}
-      <button
-        onClick={onToggleSidebar}
-        className="md:hidden p-2 rounded-lg text-gray-300 hover:text-white hover:bg-dark-border"
-        title="Toggle sidebar"
-      >
-        <Menu size={20} />
-      </button>
-
-      <div className="flex items-center gap-2 md:gap-3 min-w-0 flex-1">
+    <header className="sticky top-0 z-30 flex h-16 shrink-0 items-center justify-between gap-3 bg-[#121212]/90 px-4 backdrop-blur-md md:px-6">
+      <div className="flex min-w-0 flex-1 items-center gap-2.5">
         <button
-          onClick={() => navigate('/')}
-          className="h-10 w-10 rounded-full bg-dark-bg border border-dark-border text-gray-300 hover:text-white hover:bg-dark-border transition-colors flex items-center justify-center flex-shrink-0"
-          title="Go to Home"
+          type="button"
+          onClick={onToggleSidebar}
+          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-black/70 text-[#B3B3B3] hover:text-white md:hidden"
+          title="Menu"
         >
-          <Home size={20} />
+          <Menu size={18} />
         </button>
 
-        <form key={location.search} onSubmit={handleSearchSubmit} className="flex-1 max-w-xl relative">
-          <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-          <input
-            name="q"
-            defaultValue={routeQuery}
-            placeholder="Search tracks..."
-            className="w-full h-10 pl-9 pr-3 rounded-lg bg-dark-bg border border-dark-border text-sm md:text-base text-white placeholder-gray-500 focus:outline-none focus:border-blue-primary"
-          />
-        </form>
+        <div className="hidden items-center gap-2 sm:flex">
+          <button
+            type="button"
+            onClick={() => navigate(-1)}
+            className="flex h-8 w-8 items-center justify-center rounded-full bg-black/70 text-[#B3B3B3] transition-colors hover:text-white"
+            title="Go back"
+          >
+            <ChevronLeft size={18} />
+          </button>
+          <button
+            type="button"
+            onClick={() => navigate(1)}
+            className="flex h-8 w-8 items-center justify-center rounded-full bg-black/70 text-[#B3B3B3] transition-colors hover:text-white"
+            title="Go forward"
+          >
+            <ChevronRight size={18} />
+          </button>
+        </div>
+
+        <SearchBarForm
+          key={routeQuery}
+          initialQuery={routeQuery}
+          onClearRoute={() => {
+            if (location.pathname === '/search') {
+              navigate('/search');
+            }
+          }}
+        />
       </div>
 
-      <div className="flex items-center gap-1 md:gap-2">
+      <div className="flex items-center gap-2">
+        {isSpotifyConnected && (
+          <span className="hidden items-center gap-1.5 rounded-full bg-[#1ED760]/15 px-3 py-1 text-xs font-semibold text-[#1ED760] md:inline-flex">
+            <span className="h-1.5 w-1.5 rounded-full bg-[#1ED760]" />
+            Spotify
+          </span>
+        )}
+
         <Link
           to="/settings"
-          className="h-10 px-2 md:px-3 rounded-lg bg-dark-bg border border-dark-border text-gray-300 hover:text-white hover:border-blue-primary flex items-center gap-2 whitespace-nowrap"
+          className="flex h-8 w-8 items-center justify-center rounded-full bg-black/60 text-[#B3B3B3] transition-colors hover:bg-[#242424] hover:text-white"
+          title="Settings"
         >
           <Settings size={16} />
-          <span className="hidden sm:inline">Settings</span>
         </Link>
+
         {user ? (
-          <>
-            <div className="h-10 px-2 md:px-3 rounded-lg bg-dark-bg border border-dark-border text-gray-200 flex items-center gap-2 whitespace-nowrap">
-              {user.profileImage ? (
-                <img src={user.profileImage} alt={user.username} className="h-6 w-6 rounded-full object-cover" />
-              ) : (
-                <UserCircle size={16} />
-              )}
-              <span className="hidden sm:inline text-sm md:text-base">{user.username}</span>
-            </div>
+          <div className="flex items-center gap-1.5 rounded-full bg-black/60 p-1 pr-2">
+            {user.profileImage ? (
+              <img
+                src={user.profileImage}
+                alt={user.username}
+                className="h-7 w-7 rounded-full object-cover"
+              />
+            ) : (
+              <div className="flex h-7 w-7 items-center justify-center rounded-full bg-[#282828] text-xs font-bold text-white">
+                {user.username.charAt(0).toUpperCase()}
+              </div>
+            )}
+            <span className="hidden max-w-[100px] truncate text-xs font-semibold text-white sm:inline">
+              {user.username}
+            </span>
             <button
               type="button"
-              onClick={handleLogout}
-              className="h-10 px-2 md:px-3 rounded-lg bg-dark-bg border border-dark-border text-gray-300 hover:text-red-400"
-              title="Logout"
+              onClick={() => void handleLogout()}
+              className="ml-0.5 flex h-6 w-6 items-center justify-center rounded-full text-[#B3B3B3] transition-colors hover:text-white"
+              title="Log out"
             >
-              <LogOut size={16} />
+              <LogOut size={13} />
             </button>
-          </>
+          </div>
         ) : (
           <Link
             to="/login"
-            className="h-10 px-3 rounded-lg bg-blue-primary text-white font-semibold hover:bg-blue-secondary flex items-center gap-2 whitespace-nowrap"
+            className="rounded-full bg-white px-4 py-1.5 text-xs font-bold text-black transition-transform hover:scale-105"
           >
-            <UserCircle size={16} />
-            <span className="hidden sm:inline">Login</span>
+            Log in
           </Link>
         )}
       </div>

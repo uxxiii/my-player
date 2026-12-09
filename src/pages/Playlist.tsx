@@ -1,17 +1,35 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { Ellipsis, Heart, Music2, Play, Search, Trash2 } from 'lucide-react';
+import {
+  Clock3,
+  Ellipsis,
+  Heart,
+  ListPlus,
+  Pause,
+  Play,
+  Plus,
+  Search,
+  Shuffle,
+  Trash2,
+} from 'lucide-react';
 import { useMusic } from '../context/MusicContext';
+import { api } from '../lib/api';
 import { buildContextualQueue, loadPlaylistRecommendations } from '../lib/discovery';
+import { formatDuration, formatTotalDuration } from '../lib/format';
 import type { Track } from '../types';
+import { Equalizer } from '../components/Equalizer';
+import { PlaylistCover } from '../components/PlaylistCover';
 
 export const Playlist: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const {
     playlists,
+    playerState,
     playTrack,
+    togglePlayPause,
     setQueue,
+    addToQueue,
     removeTrackFromPlaylist,
     likedTracks,
     recentScrobbles,
@@ -20,6 +38,7 @@ export const Playlist: React.FC = () => {
     addTrackToPlaylist,
     deletePlaylist,
   } = useMusic();
+
   const [editingName, setEditingName] = useState(false);
   const [newName, setNewName] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
@@ -31,67 +50,77 @@ export const Playlist: React.FC = () => {
   const playlist = playlists.find((item) => item.id === id);
 
   useEffect(() => {
-    const loadRecommendations = async () => {
+    let cancelled = false;
+    const loadRecs = async () => {
       if (!playlist) return;
-
       try {
         const tracks = await loadPlaylistRecommendations({
           playlistTracks: playlist.tracks,
           fallbackArtist: playlist.tracks[0]?.artist,
         });
-        setRecommendedTracks(tracks.slice(0, 8));
+        if (!cancelled) setRecommendedTracks(tracks.slice(0, 6));
       } catch (error) {
         console.error('Failed to load playlist recommendations:', error);
-        setRecommendedTracks([]);
+        if (!cancelled) setRecommendedTracks([]);
       }
     };
 
-    void loadRecommendations();
+    void loadRecs();
+    return () => {
+      cancelled = true;
+    };
   }, [playlist]);
 
-  const handleSearch = async (value: string) => {
-    setSearchQuery(value);
+  useEffect(() => {
+    const trimmed = searchQuery.trim();
+    if (!trimmed) return;
 
-    if (!value.trim()) {
-      setSearchResults([]);
-      setSearchLoading(false);
-      return;
-    }
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      setSearchLoading(true);
+      try {
+        const response = await api.searchTracks(trimmed);
+        if (!cancelled) setSearchResults(response.tracks);
+      } catch (error) {
+        console.error('Playlist search failed:', error);
+        if (!cancelled) setSearchResults([]);
+      } finally {
+        if (!cancelled) setSearchLoading(false);
+      }
+    }, 300);
 
-    setSearchLoading(true);
-    try {
-      const response = await import('../lib/api').then(({ api }) => api.searchTracks(value));
-      setSearchResults(response.tracks);
-    } catch (error) {
-      console.error('Playlist search failed:', error);
-      setSearchResults([]);
-    } finally {
-      setSearchLoading(false);
-    }
-  };
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [searchQuery]);
+
+  const visibleSearchResults = searchQuery.trim() ? searchResults : [];
+  const isSearchingTracks = searchQuery.trim() ? searchLoading : false;
 
   if (!playlist) {
     return (
-      <div className="main-content p-6">
-        <div className="py-12 text-center">
-          <p className="text-lg text-gray-400">Playlist not found</p>
-        </div>
+      <div className="main-content flex items-center justify-center p-10">
+        <p className="text-lg font-bold text-[#A7A7A7]">Playlist not found</p>
       </div>
     );
   }
 
-  const handlePlayAll = () => {
-    if (playlist.tracks.length === 0) return;
-
+  const startPlaylistFrom = (track: Track, shuffleStart = false) => {
     void (async () => {
+      const tracksToQueue = shuffleStart
+        ? [...playlist.tracks].sort(() => Math.random() - 0.5)
+        : playlist.tracks;
+      const first = shuffleStart ? tracksToQueue[0] : track;
       const queue = await buildContextualQueue({
-        focusedTrack: playlist.tracks[0],
-        contextTracks: playlist.tracks,
-                        recentScrobbles,
+        focusedTrack: first,
+        contextTracks: tracksToQueue,
+        recentScrobbles,
         likedTracks,
-      });
-      setQueue(queue);
-      playTrack(playlist.tracks[0]);
+      }).catch(() => tracksToQueue);
+
+      setQueue(queue, 0, playlist.name);
+      playTrack(first);
     })();
   };
 
@@ -101,260 +130,292 @@ export const Playlist: React.FC = () => {
   };
 
   return (
-    <div className="main-content p-6">
-      <div className="mb-8">
-        <div className="mb-6 flex items-end gap-6">
-          {playlist.imageUrl ? (
-            <img src={playlist.imageUrl} alt={playlist.name} className="h-28 w-28 rounded-2xl object-cover md:h-32 md:w-32" />
-          ) : (
-            <div className="flex h-28 w-28 items-center justify-center rounded-2xl bg-gradient-to-br from-blue-primary to-blue-secondary md:h-32 md:w-32">
-              <Music2 size={52} className="text-white/90" />
-            </div>
-          )}
+    <div className="main-content pb-12">
+      {/* Spotify Playlist Hero */}
+      <div className="bg-gradient-to-b from-[#2A2A2A] to-[#121212] px-6 pb-6 pt-6">
+        <div className="flex flex-col gap-6 sm:flex-row sm:items-end">
+          <PlaylistCover
+            playlist={playlist}
+            className="h-44 w-44 rounded-lg shadow-2xl md:h-52 md:w-52"
+            iconSize={56}
+          />
 
-          <div className="flex-1">
+          <div className="min-w-0 flex-1">
+            <p className="text-xs font-bold text-white">Playlist</p>
             {editingName ? (
-              <div className="mb-4 flex gap-2">
+              <div className="mt-2 flex flex-wrap items-center gap-2">
                 <input
                   type="text"
                   value={newName}
                   onChange={(event) => setNewName(event.target.value)}
-                  className="rounded-lg border border-blue-primary bg-dark-card px-4 py-2 text-white"
+                  className="rounded-md bg-[#242424] px-3.5 py-2 text-lg font-bold text-white outline-none ring-1 ring-white/30"
                   autoFocus
                 />
                 <button
+                  type="button"
                   onClick={async () => {
                     if (newName.trim()) {
                       await updatePlaylist(playlist.id, { name: newName.trim() });
                     }
                     setEditingName(false);
                   }}
-                  className="rounded-lg bg-blue-primary px-4 py-2 text-white transition-colors hover:bg-blue-secondary"
+                  className="rounded-full bg-white px-4 py-1.5 text-xs font-bold text-black"
                 >
                   Save
                 </button>
                 <button
+                  type="button"
                   onClick={() => setEditingName(false)}
-                  className="rounded-lg bg-dark-card px-4 py-2 text-white transition-colors hover:bg-dark-border"
+                  className="rounded-full bg-white/10 px-4 py-1.5 text-xs font-semibold text-white"
                 >
                   Cancel
                 </button>
               </div>
             ) : (
-              <div
+              <h1
                 onClick={() => {
                   setEditingName(true);
                   setNewName(playlist.name);
                 }}
-                className="mb-4 cursor-pointer"
+                title="Click to rename"
+                className="font-display mt-1 cursor-pointer truncate text-4xl font-extrabold tracking-tight text-white md:text-6xl"
               >
-                <h1 className="text-5xl font-bold text-white transition-colors hover:text-blue-primary">
-                  {playlist.name}
-                </h1>
-              </div>
+                {playlist.name}
+              </h1>
             )}
-            <p className="text-gray-400">{playlist.tracks.length} songs</p>
+            {playlist.description && (
+              <p className="mt-2 max-w-2xl text-sm text-[#B3B3B3]">{playlist.description}</p>
+            )}
+            <p className="mt-2 text-xs font-medium text-[#B3B3B3]">
+              {playlist.tracks.length} {playlist.tracks.length === 1 ? 'song' : 'songs'},{' '}
+              {formatTotalDuration(playlist.tracks)}
+            </p>
           </div>
+        </div>
+
+        {/* Action Row */}
+        <div className="mt-6 flex items-center gap-4">
+          <button
+            type="button"
+            disabled={playlist.tracks.length === 0}
+            onClick={() => startPlaylistFrom(playlist.tracks[0])}
+            className="flex h-14 w-14 items-center justify-center rounded-full bg-[#1ED760] text-black shadow-play-btn transition-transform hover:scale-105 hover:bg-[#3BE477] disabled:opacity-40"
+            title="Play"
+          >
+            <Play size={22} fill="currentColor" className="ml-0.5" />
+          </button>
+
+          <button
+            type="button"
+            disabled={playlist.tracks.length < 2}
+            onClick={() => startPlaylistFrom(playlist.tracks[0], true)}
+            className="flex h-10 items-center gap-2 rounded-full bg-white/10 px-4 text-xs font-bold text-white transition-colors hover:bg-white/20 disabled:opacity-40"
+          >
+            <Shuffle size={15} />
+            <span>Shuffle</span>
+          </button>
 
           <div className="relative">
             <button
               type="button"
               onClick={() => setMenuOpen((prev) => !prev)}
-              className="flex h-11 w-11 items-center justify-center rounded-full bg-dark-card text-gray-300 transition-colors hover:bg-dark-border hover:text-white"
+              className="flex h-9 w-9 items-center justify-center rounded-full text-[#B3B3B3] hover:text-white"
             >
-              <Ellipsis size={18} />
+              <Ellipsis size={22} />
             </button>
-
             {menuOpen && (
-              <div className="absolute right-0 top-14 z-20 w-44 overflow-hidden rounded-xl border border-dark-border bg-dark-card shadow-xl">
+              <div className="absolute left-0 top-11 z-20 w-44 rounded-lg bg-[#282828] p-1 shadow-xl">
                 <button
                   type="button"
                   onClick={() => void handleDeletePlaylist()}
-                  className="flex w-full items-center gap-2 px-4 py-3 text-left text-sm text-red-400 transition-colors hover:bg-dark-border"
+                  className="flex w-full items-center gap-2 rounded px-3 py-2 text-left text-xs font-medium text-red-400 hover:bg-white/10"
                 >
-                  <Trash2 size={16} />
+                  <Trash2 size={14} />
                   <span>Delete playlist</span>
                 </button>
               </div>
             )}
           </div>
         </div>
-
-        <div className="flex gap-4">
-          <button
-            onClick={handlePlayAll}
-            className="flex items-center gap-2 rounded-lg bg-blue-primary px-6 py-2 font-semibold text-white transition-colors hover:bg-blue-secondary"
-          >
-            <Play size={18} fill="currentColor" />
-            Play All
-          </button>
-        </div>
       </div>
 
-      <section className="mb-10">
-        <div className="mb-4 flex items-center gap-2">
-          <Music2 size={18} className="text-blue-primary" />
-          <h2 className="text-2xl font-bold text-white">Songs in this playlist</h2>
-        </div>
-
+      {/* Tracklist */}
+      <div className="px-5 py-4 md:px-6">
         {playlist.tracks.length > 0 ? (
-          <div className="space-y-2">
-            {playlist.tracks.map((track, index) => (
-              <div
-                key={track.id}
-                className="group flex items-center gap-4 rounded-lg border border-dark-border bg-dark-card p-4 transition-colors hover:bg-dark-border"
-              >
-                <span className="w-8 text-right text-gray-400">{index + 1}</span>
-                <img src={track.imageUrl} alt={track.title} className="h-12 w-12 rounded-lg object-cover" />
-                <div className="min-w-0 flex-1">
-                  <h3 className="truncate font-semibold text-white">{track.title}</h3>
-                  <p className="truncate text-sm text-gray-400">{track.artist}</p>
-                </div>
-                <div className="w-20 text-right text-sm text-gray-400">
-                  {Math.floor(track.duration / 60)}:{String(track.duration % 60).padStart(2, '0')}
-                </div>
-                <div className="flex items-center gap-2 opacity-100 transition-opacity md:opacity-0 md:group-hover:opacity-100">
-                  <button
-                    onClick={() => {
-                      void (async () => {
-                        const queue = await buildContextualQueue({
-                          focusedTrack: track,
-                          contextTracks: playlist.tracks,
-                          recentScrobbles,
-                          likedTracks,
-                        });
-                        setQueue(queue);
-                        playTrack(track);
-                      })();
-                    }}
-                    className="rounded-lg bg-blue-primary p-2 text-white transition-colors hover:bg-blue-secondary"
-                  >
-                    <Play size={16} fill="currentColor" />
-                  </button>
-                  <button
-                    onClick={() => toggleLikeTrack(track)}
-                    className={`rounded-lg p-2 transition-colors ${
-                      likedTracks.some((item) => item.id === track.id)
-                        ? 'bg-red-500/10 text-red-500'
-                        : 'text-gray-400 hover:text-red-400'
-                    }`}
-                  >
-                    <Heart
-                      size={16}
-                      fill={likedTracks.some((item) => item.id === track.id) ? 'currentColor' : 'none'}
-                    />
-                  </button>
-                  <button
-                    onClick={() => {
-                      void removeTrackFromPlaylist(playlist.id, track.id);
-                    }}
-                    className="rounded-lg p-2 text-gray-400 transition-colors hover:text-red-400"
-                  >
-                    <Trash2 size={16} />
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <div className="rounded-2xl border border-dashed border-dark-border bg-dark-card/70 px-5 py-10 text-center text-gray-400">
-            Start adding songs to shape this playlist.
-          </div>
-        )}
-      </section>
+          <div className="mb-10">
+            <div className="mb-2 grid grid-cols-[2rem_minmax(0,1fr)_auto] items-center gap-4 border-b border-white/10 px-3 pb-2 text-xs font-medium text-[#A7A7A7] md:grid-cols-[2rem_minmax(0,1.4fr)_minmax(0,0.8fr)_5rem]">
+              <span className="text-center">#</span>
+              <span>Title</span>
+              <span className="hidden md:block">Album</span>
+              <span className="flex justify-end">
+                <Clock3 size={14} />
+              </span>
+            </div>
 
-      <section className="mb-10">
-        <div className="mb-4 flex items-center gap-2">
-          <Search size={18} className="text-blue-primary" />
-          <h2 className="text-2xl font-bold text-white">Add more songs</h2>
-        </div>
-        <div className="max-w-2xl">
-          <div className="relative mb-3">
-            <Search className="absolute left-3 top-3 text-gray-500" size={16} />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(event) => void handleSearch(event.target.value)}
-              placeholder={`Search songs to add to ${playlist.name}...`}
-              className="w-full rounded-xl border border-dark-border bg-dark-card py-3 pl-10 pr-4 text-white outline-none transition-colors focus:border-blue-primary"
-            />
-          </div>
-
-          {searchLoading && <p className="text-sm text-gray-400">Searching tracks...</p>}
-
-          {searchResults.length > 0 && (
-            <div className="overflow-hidden rounded-xl border border-dark-border bg-dark-card">
-              {searchResults.slice(0, 6).map((track) => {
-                const alreadyInPlaylist = playlist.tracks.some((item) => item.id === track.id);
+            <div className="space-y-0.5">
+              {playlist.tracks.map((track, index) => {
+                const isCurrent = playerState.currentTrack?.id === track.id;
+                const isLiked = likedTracks.some((item) => item.id === track.id);
 
                 return (
                   <div
                     key={track.id}
-                    className="flex items-center gap-3 border-b border-dark-border px-4 py-3 last:border-b-0"
+                    className="group grid grid-cols-[2rem_minmax(0,1fr)_auto] items-center gap-4 rounded-md px-3 py-2 transition-colors hover:bg-white/[0.08] md:grid-cols-[2rem_minmax(0,1.4fr)_minmax(0,0.8fr)_5rem]"
                   >
-                    <img src={track.imageUrl} alt={track.title} className="h-10 w-10 rounded-lg object-cover" />
+                    <div className="flex items-center justify-center">
+                      <span className="text-xs tabular-nums text-[#A7A7A7] group-hover:hidden">
+                        {isCurrent && playerState.isPlaying ? <Equalizer /> : index + 1}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => (isCurrent ? togglePlayPause() : startPlaylistFrom(track))}
+                        className="hidden text-white group-hover:inline-flex"
+                      >
+                        {isCurrent && playerState.isPlaying ? (
+                          <Pause size={15} fill="currentColor" />
+                        ) : (
+                          <Play size={15} fill="currentColor" />
+                        )}
+                      </button>
+                    </div>
+
+                    <div className="flex min-w-0 items-center gap-3">
+                      <img
+                        src={track.imageUrl}
+                        alt={track.title}
+                        className="h-10 w-10 shrink-0 rounded object-cover"
+                      />
+                      <div className="min-w-0">
+                        <p className={`truncate text-sm font-medium ${isCurrent ? 'text-[#1ED760]' : 'text-white'}`}>
+                          {track.title}
+                        </p>
+                        <p className="truncate text-xs text-[#A7A7A7]">{track.artist}</p>
+                      </div>
+                    </div>
+
+                    <p className="hidden truncate text-xs text-[#A7A7A7] md:block">{track.album}</p>
+
+                    <div className="flex items-center justify-end gap-1">
+                      <button
+                        type="button"
+                        onClick={() => addToQueue(track)}
+                        className="hidden p-1.5 text-[#A7A7A7] hover:text-white group-hover:inline-flex"
+                        title="Add to queue"
+                      >
+                        <ListPlus size={15} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => toggleLikeTrack(track)}
+                        className={`p-1.5 ${
+                          isLiked
+                            ? 'text-[#1ED760]'
+                            : 'hidden text-[#A7A7A7] hover:text-white group-hover:inline-flex'
+                        }`}
+                      >
+                        <Heart size={15} fill={isLiked ? 'currentColor' : 'none'} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void removeTrackFromPlaylist(playlist.id, track.id)}
+                        className="hidden p-1.5 text-[#A7A7A7] hover:text-red-400 group-hover:inline-flex"
+                        title="Remove"
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                      <span className="text-xs tabular-nums text-[#A7A7A7] group-hover:hidden">
+                        {formatDuration(track.duration)}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        ) : (
+          <div className="mb-8 border-b border-white/10 pb-8">
+            <p className="text-base font-bold text-white">Let’s find something for your playlist</p>
+          </div>
+        )}
+
+        {/* Inline Add Songs */}
+        <section className="mb-10 max-w-xl">
+          <div className="relative">
+            <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#A7A7A7]" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(event) => setSearchQuery(event.target.value)}
+              placeholder="Search for songs or artists"
+              className="w-full rounded-md bg-[#242424] py-2.5 pl-10 pr-4 text-sm text-white placeholder-[#A7A7A7] outline-none focus:ring-1 focus:ring-white/30"
+            />
+          </div>
+
+          {isSearchingTracks && <p className="mt-2 text-xs text-[#A7A7A7]">Searching...</p>}
+
+          {visibleSearchResults.length > 0 && (
+            <div className="mt-3 space-y-1">
+              {visibleSearchResults.slice(0, 6).map((track) => {
+                const alreadyInPlaylist = playlist.tracks.some((item) => item.id === track.id);
+                return (
+                  <div
+                    key={track.id}
+                    className="flex items-center gap-3 rounded-md px-2.5 py-2 hover:bg-white/[0.08]"
+                  >
+                    <img src={track.imageUrl} alt={track.title} className="h-10 w-10 rounded object-cover" />
                     <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-semibold text-white">{track.title}</p>
-                      <p className="truncate text-xs text-gray-400">{track.artist}</p>
+                      <p className="truncate text-sm font-medium text-white">{track.title}</p>
+                      <p className="truncate text-xs text-[#A7A7A7]">{track.artist}</p>
                     </div>
                     <button
                       type="button"
                       disabled={alreadyInPlaylist}
-                      onClick={() => {
-                        void addTrackToPlaylist(playlist.id, track);
-                      }}
-                      className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                      onClick={() => void addTrackToPlaylist(playlist.id, track)}
+                      className={`inline-flex items-center gap-1 rounded-full border px-4 py-1 text-xs font-bold transition-colors ${
                         alreadyInPlaylist
-                          ? 'bg-white/5 text-gray-500'
-                          : 'bg-blue-primary/15 text-blue-100 hover:bg-blue-primary hover:text-white'
+                          ? 'border-white/10 text-[#A7A7A7]'
+                          : 'border-white/30 text-white hover:border-white'
                       }`}
                     >
-                      {alreadyInPlaylist ? 'Added' : 'Add'}
+                      <Plus size={13} />
+                      <span>{alreadyInPlaylist ? 'Added' : 'Add'}</span>
                     </button>
                   </div>
                 );
               })}
             </div>
           )}
-        </div>
-      </section>
+        </section>
 
-      <section className="mb-8">
-        <div className="mb-4 flex items-center gap-2">
-          <Play size={18} className="text-blue-primary" />
-          <h2 className="text-2xl font-bold text-white">Recommended for this playlist</h2>
-        </div>
-
-        {recommendedTracks.length > 0 ? (
-          <div className="space-y-2">
-            {recommendedTracks.map((track) => (
-              <div
-                key={`rec-${track.id}`}
-                className="flex items-center gap-4 rounded-lg border border-dark-border bg-dark-card p-4 transition-colors hover:bg-dark-border"
-              >
-                <img src={track.imageUrl} alt={track.title} className="h-12 w-12 rounded-lg object-cover" />
-                <div className="min-w-0 flex-1">
-                  <h3 className="truncate font-semibold text-white">{track.title}</h3>
-                  <p className="truncate text-sm text-gray-400">{track.artist}</p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    void addTrackToPlaylist(playlist.id, track);
-                  }}
-                  className="rounded-lg bg-blue-primary/15 px-3 py-2 text-sm font-semibold text-blue-100 transition-colors hover:bg-blue-primary hover:text-white"
+        {/* Recommended */}
+        {recommendedTracks.length > 0 && (
+          <section>
+            <h2 className="font-display mb-1 text-lg font-bold text-white">Recommended</h2>
+            <p className="mb-3 text-xs text-[#A7A7A7]">Based on what’s in this playlist</p>
+            <div className="space-y-0.5">
+              {recommendedTracks.map((track) => (
+                <div
+                  key={`rec-${track.id}`}
+                  className="flex items-center gap-3 rounded-md px-2.5 py-2 hover:bg-white/[0.08]"
                 >
-                  Add
-                </button>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <div className="rounded-2xl border border-dashed border-dark-border bg-dark-card/70 px-5 py-10 text-center text-gray-400">
-            Add a few songs and recommendations will start to appear here.
-          </div>
+                  <img src={track.imageUrl} alt={track.title} className="h-10 w-10 rounded object-cover" />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-medium text-white">{track.title}</p>
+                    <p className="truncate text-xs text-[#A7A7A7]">{track.artist}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void addTrackToPlaylist(playlist.id, track)}
+                    className="rounded-full border border-white/30 px-4 py-1 text-xs font-bold text-white hover:border-white"
+                  >
+                    Add
+                  </button>
+                </div>
+              ))}
+            </div>
+          </section>
         )}
-      </section>
+      </div>
     </div>
   );
 };

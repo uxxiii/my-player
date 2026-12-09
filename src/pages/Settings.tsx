@@ -1,162 +1,241 @@
 import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Settings as SettingsIcon, User, Moon, LogOut } from 'lucide-react';
+import { Database, Disc3, LogOut } from 'lucide-react';
 import { useMusic } from '../context/MusicContext';
 
+const ToggleSwitch: React.FC<{ checked: boolean; onChange: (next: boolean) => void }> = ({
+  checked,
+  onChange,
+}) => (
+  <button
+    type="button"
+    role="switch"
+    aria-checked={checked}
+    onClick={() => onChange(!checked)}
+    className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
+      checked ? 'bg-[#1ED760]' : 'bg-[#3E3E3E]'
+    }`}
+  >
+    <span
+      className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+        checked ? 'translate-x-6' : 'translate-x-1'
+      }`}
+    />
+  </button>
+);
+
 export const Settings: React.FC = () => {
-  const { user, setUser, likedTracks, playlists } = useMusic();
+  const {
+    user,
+    setUser,
+    likedTracks,
+    playlists,
+    recentScrobbles,
+    preferences,
+    updatePreferences,
+    showToast,
+    supabaseUserId,
+    isSupabaseReady,
+    spotifyProfile,
+    spotifyDeviceId,
+    isSpotifyConnected,
+    connectSpotify,
+    disconnectSpotify,
+    signOutAll,
+  } = useMusic();
   const navigate = useNavigate();
   const [username, setUsername] = useState(user?.username || '');
   const [email, setEmail] = useState(user?.email || '');
 
   const handleSaveProfile = () => {
-    if (user) {
-      setUser({
-        ...user,
-        username,
-        email,
-      });
-      alert('Profile updated successfully!');
-    }
+    if (!user) return;
+    setUser({
+      ...user,
+      username: username.trim() || user.username,
+      email: email.trim() || user.email,
+    });
+    showToast('Profile saved');
   };
 
-  const handleLogout = () => {
-    setUser(null);
+  const handleLogout = async () => {
+    await signOutAll();
     navigate('/login');
   };
 
   if (!user) {
     return (
-      <div className="main-content p-6 max-w-4xl">
-        <div className="rounded-[2rem] border border-white/10 bg-dark-card p-8 shadow-2xl shadow-black/20">
-          <p className="text-xs uppercase tracking-[0.25em] text-gray-500">Account</p>
-          <h1 className="mt-2 text-4xl font-bold text-white">Sign in to save your profile</h1>
-          <p className="mt-3 max-w-2xl text-gray-400">
-            Log in with Google so your profile, playlists, and likes stay attached to your account.
-          </p>
-          <div className="mt-6 flex flex-wrap gap-3">
-            <Link
-              to="/login"
-              className="inline-flex items-center rounded-2xl bg-blue-primary px-5 py-3 font-semibold text-white transition-colors hover:bg-blue-secondary"
-            >
-              Go to Login
-            </Link>
-            <Link
-              to="/"
-              className="inline-flex items-center rounded-2xl border border-white/10 bg-white/[0.03] px-5 py-3 font-semibold text-white transition-colors hover:bg-white/[0.06]"
-            >
-              Back to Home
-            </Link>
-          </div>
-        </div>
+      <div className="main-content max-w-3xl px-6 py-8">
+        <h1 className="font-display text-3xl font-extrabold text-white">Settings</h1>
+        <p className="mt-2 text-sm text-[#A7A7A7]">Log in to manage your account and connected services.</p>
+        <Link
+          to="/login"
+          className="mt-5 inline-block rounded-full bg-white px-5 py-2.5 text-xs font-bold text-black"
+        >
+          Log in
+        </Link>
       </div>
     );
   }
 
   return (
-    <div className="main-content p-6 max-w-4xl">
-      <div className="mb-8">
-        <h1 className="text-4xl font-bold text-white mb-2 flex items-center gap-2">
-          <SettingsIcon size={36} className="text-blue-primary" />
-          Settings
-        </h1>
-        <p className="text-gray-400">Manage your account and preferences</p>
-      </div>
+    <div className="main-content max-w-3xl px-5 py-6 md:px-8">
+      <h1 className="font-display mb-6 text-3xl font-extrabold tracking-tight text-white">
+        Settings
+      </h1>
 
-      {/* Profile Section */}
-      <section className="bg-dark-card border border-dark-border rounded-lg p-6 mb-6">
-        <h2 className="text-xl font-bold text-white mb-4 flex items-center gap-2">
-          <User size={20} className="text-blue-primary" />
-          Profile Settings
-        </h2>
+      {/* Stats */}
+      <section className="mb-6 grid grid-cols-3 gap-3">
+        <div className="rounded-xl bg-[#181818] p-4">
+          <p className="text-xs text-[#A7A7A7]">Liked Songs</p>
+          <p className="font-display mt-1 text-2xl font-extrabold text-white">{likedTracks.length}</p>
+        </div>
+        <div className="rounded-xl bg-[#181818] p-4">
+          <p className="text-xs text-[#A7A7A7]">Playlists</p>
+          <p className="font-display mt-1 text-2xl font-extrabold text-white">{playlists.length}</p>
+        </div>
+        <div className="rounded-xl bg-[#181818] p-4">
+          <p className="text-xs text-[#A7A7A7]">Recent Plays</p>
+          <p className="font-display mt-1 text-2xl font-extrabold text-white">{recentScrobbles.length}</p>
+        </div>
+      </section>
 
-        <div className="space-y-4">
+      {/* Connected Services */}
+      <section className="mb-6 rounded-xl bg-[#181818] p-5">
+        <h2 className="mb-4 text-sm font-bold text-white">Connected services</h2>
+        <div className="space-y-3">
+          <div className="flex items-center justify-between gap-3 rounded-lg bg-[#232323] p-3.5">
+            <div className="flex min-w-0 items-center gap-3">
+              <Disc3 size={18} className="shrink-0 text-[#1ED760]" />
+              <div className="min-w-0">
+                <p className="truncate text-sm font-semibold text-white">
+                  {isSpotifyConnected ? spotifyProfile?.display_name || 'Spotify' : 'Spotify Premium'}
+                </p>
+                <p className="truncate text-xs text-[#A7A7A7]">
+                  {isSpotifyConnected
+                    ? spotifyDeviceId
+                      ? 'Web Playback SDK active'
+                      : 'Connected (Web API)'
+                    : 'Stream full tracks & library'}
+                </p>
+              </div>
+            </div>
+            {isSpotifyConnected ? (
+              <button
+                type="button"
+                onClick={disconnectSpotify}
+                className="shrink-0 rounded-full border border-white/20 px-3.5 py-1.5 text-xs font-bold text-white hover:border-white"
+              >
+                Disconnect
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void connectSpotify()}
+                className="shrink-0 rounded-full bg-[#1ED760] px-4 py-1.5 text-xs font-bold text-black hover:bg-[#3BE477]"
+              >
+                Connect
+              </button>
+            )}
+          </div>
+
+          <div className="flex items-center justify-between gap-3 rounded-lg bg-[#232323] p-3.5">
+            <div className="flex min-w-0 items-center gap-3">
+              <Database size={18} className="shrink-0 text-white" />
+              <div className="min-w-0">
+                <p className="text-sm font-semibold text-white">Supabase Cloud</p>
+                <p className="truncate text-xs text-[#A7A7A7]">
+                  {supabaseUserId
+                    ? 'Synced to Postgres'
+                    : isSupabaseReady
+                      ? 'Sign in with email to enable cloud sync'
+                      : 'Not configured'}
+                </p>
+              </div>
+            </div>
+            <span
+              className={`shrink-0 rounded-full px-3 py-1 text-[11px] font-bold ${
+                supabaseUserId ? 'bg-[#1ED760]/15 text-[#1ED760]' : 'bg-white/10 text-[#A7A7A7]'
+              }`}
+            >
+              {supabaseUserId ? 'Synced' : 'Ready'}
+            </span>
+          </div>
+        </div>
+      </section>
+
+      {/* Playback */}
+      <section className="mb-6 rounded-xl bg-[#181818] p-5">
+        <h2 className="mb-4 text-sm font-bold text-white">Playback</h2>
+        <div className="space-y-3">
+          <div className="flex items-center justify-between">
+            <div>
+              <p className="text-sm font-medium text-white">Autoplay</p>
+              <p className="text-xs text-[#A7A7A7]">Keep playing similar songs when your queue ends</p>
+            </div>
+            <ToggleSwitch
+              checked={preferences.autoPlay}
+              onChange={(autoPlay) => updatePreferences({ autoPlay })}
+            />
+          </div>
+          <div className="flex items-center justify-between">
+            <div>
+              <p className="text-sm font-medium text-white">Notifications</p>
+              <p className="text-xs text-[#A7A7A7]">Show toast confirmations for queue and library actions</p>
+            </div>
+            <ToggleSwitch
+              checked={preferences.notifications}
+              onChange={(notifications) => updatePreferences({ notifications })}
+            />
+          </div>
+        </div>
+      </section>
+
+      {/* Profile */}
+      <section className="mb-6 rounded-xl bg-[#181818] p-5">
+        <h2 className="mb-4 text-sm font-bold text-white">Profile</h2>
+        <div className="grid gap-3 sm:grid-cols-2">
           <div>
-            <label className="block text-sm font-medium text-gray-300 mb-2">Username</label>
+            <label className="mb-1 block text-xs font-medium text-[#A7A7A7]">Display name</label>
             <input
               type="text"
               value={username}
-              onChange={(e) => setUsername(e.target.value)}
-              placeholder="Enter your username"
-              className="w-full bg-dark-bg border border-dark-border rounded-lg px-4 py-2 text-white placeholder-gray-500 focus:outline-none focus:border-blue-primary transition-colors"
+              onChange={(event) => setUsername(event.target.value)}
+              className="w-full rounded-md bg-[#242424] px-3.5 py-2 text-sm text-white outline-none focus:ring-1 focus:ring-white/30"
             />
           </div>
-
           <div>
-            <label className="block text-sm font-medium text-gray-300 mb-2">Email</label>
+            <label className="mb-1 block text-xs font-medium text-[#A7A7A7]">Email</label>
             <input
               type="email"
               value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="Enter your email"
-              className="w-full bg-dark-bg border border-dark-border rounded-lg px-4 py-2 text-white placeholder-gray-500 focus:outline-none focus:border-blue-primary transition-colors"
+              onChange={(event) => setEmail(event.target.value)}
+              className="w-full rounded-md bg-[#242424] px-3.5 py-2 text-sm text-white outline-none focus:ring-1 focus:ring-white/30"
             />
           </div>
-
-          <button
-            onClick={handleSaveProfile}
-            className="w-full bg-blue-primary hover:bg-blue-secondary text-white px-4 py-2 rounded-lg font-semibold transition-colors"
-          >
-            Save Changes
-          </button>
         </div>
-      </section>
-
-      {/* Preferences Section */}
-      <section className="bg-dark-card border border-dark-border rounded-lg p-6 mb-6">
-        <h2 className="text-xl font-bold text-white mb-4 flex items-center gap-2">
-          <Moon size={20} className="text-blue-primary" />
-          Preferences
-        </h2>
-
-        <div className="space-y-4">
-          <div className="flex items-center justify-between p-3 bg-dark-bg rounded-lg">
-            <span className="text-gray-300">Dark Theme</span>
-            <input type="checkbox" defaultChecked className="w-5 h-5 accent-blue-primary" />
-          </div>
-
-          <div className="flex items-center justify-between p-3 bg-dark-bg rounded-lg">
-            <span className="text-gray-300">Enable Notifications</span>
-            <input type="checkbox" defaultChecked className="w-5 h-5 accent-blue-primary" />
-          </div>
-
-          <div className="flex items-center justify-between p-3 bg-dark-bg rounded-lg">
-            <span className="text-gray-300">Auto Play</span>
-            <input type="checkbox" defaultChecked className="w-5 h-5 accent-blue-primary" />
-          </div>
-        </div>
-      </section>
-
-      {/* Statistics Section */}
-      <section className="bg-dark-card border border-dark-border rounded-lg p-6 mb-6">
-        <h2 className="text-xl font-bold text-white mb-4">Statistics</h2>
-
-        <div className="grid grid-cols-2 gap-4">
-          <div className="bg-dark-bg rounded-lg p-4 text-center">
-            <p className="text-gray-400 text-sm">Liked Tracks</p>
-            <p className="text-3xl font-bold text-blue-primary">{likedTracks.length}</p>
-          </div>
-
-          <div className="bg-dark-bg rounded-lg p-4 text-center">
-            <p className="text-gray-400 text-sm">Total Playlists</p>
-            <p className="text-3xl font-bold text-blue-primary">{playlists.length}</p>
-          </div>
-        </div>
-      </section>
-
-      {/* Danger Zone */}
-      <section className="bg-dark-card border border-red-500/30 rounded-lg p-6">
-        <h2 className="text-xl font-bold text-white mb-4">Danger Zone</h2>
-
         <button
-          onClick={handleLogout}
-          className="w-full bg-red-600 hover:bg-red-700 text-white px-4 py-2 rounded-lg font-semibold transition-colors flex items-center justify-center gap-2"
+          type="button"
+          onClick={handleSaveProfile}
+          className="mt-4 rounded-full bg-white px-5 py-2 text-xs font-bold text-black hover:scale-[1.02]"
         >
-          <LogOut size={18} />
-          Logout
+          Save
         </button>
+      </section>
 
-        <p className="text-sm text-gray-400 mt-4">You will be logged out and need to log in again to access your account.</p>
+      {/* Sign out */}
+      <section className="flex items-center justify-between rounded-xl bg-[#181818] p-5">
+        <div>
+          <p className="text-sm font-bold text-white">Log out</p>
+          <p className="text-xs text-[#A7A7A7]">End your session on this device</p>
+        </div>
+        <button
+          type="button"
+          onClick={() => void handleLogout()}
+          className="inline-flex items-center gap-2 rounded-full border border-white/25 px-5 py-2 text-xs font-bold text-white hover:border-white"
+        >
+          <LogOut size={14} />
+          <span>Log out</span>
+        </button>
       </section>
     </div>
   );

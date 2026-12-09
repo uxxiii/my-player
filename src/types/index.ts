@@ -8,7 +8,9 @@ export interface Track {
   audioUrl?: string;
   preview_url?: string;
   youtubeVideoId?: string;
-  playbackType?: 'preview' | 'youtube' | 'full_audio';
+  youtubeFallbackIds?: string[];
+  spotifyUri?: string;
+  playbackType?: 'preview' | 'youtube' | 'full_audio' | 'spotify';
   sourceLabel?: string;
 }
 
@@ -35,7 +37,16 @@ export interface User {
   profileImage?: string;
   playlists: Playlist[];
   likedTracks: Track[];
-  provider?: 'google' | 'local';
+  provider?: 'google' | 'spotify' | 'guest' | 'local';
+}
+
+export type RepeatMode = 'off' | 'all' | 'one';
+export type RightPanelTab = 'now' | 'queue' | 'lyrics';
+
+export interface UserPreferences {
+  ambientGlow: boolean;
+  autoPlay: boolean;
+  notifications: boolean;
 }
 
 export interface PlayerState {
@@ -44,9 +55,14 @@ export interface PlayerState {
   currentTime: number;
   duration: number;
   volume: number;
+  isMuted: boolean;
   queue: Track[];
+  userQueue: Track[];
+  queueSource: string;
   currentIndex: number;
-  playbackMode: 'audio' | 'youtube' | null;
+  playbackMode: 'audio' | 'youtube' | 'spotify' | null;
+  isShuffled: boolean;
+  repeatMode: RepeatMode;
 }
 
 export interface AuthState {

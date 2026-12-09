@@ -1,26 +1,32 @@
 import React, { useMemo, useState } from 'react';
 import { GoogleLogin, type CredentialResponse } from '@react-oauth/google';
-import { Link, useNavigate } from 'react-router-dom';
-import { Shield, Sparkles, Music } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { Loader2 } from 'lucide-react';
 import { useMusic } from '../context/MusicContext';
 import { parseGoogleCredential } from '../lib/googleAuth';
+import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import { UxxifyLogo } from '../components/UxxifyLogo';
 
 export const Login: React.FC = () => {
   const navigate = useNavigate();
-  const { setUser, user } = useMusic();
+  const { setUser, user, showToast } = useMusic();
+  const [authMode, setAuthMode] = useState<'signin' | 'signup'>('signin');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
 
   const googleClientId = useMemo(() => import.meta.env.VITE_GOOGLE_CLIENT_ID?.trim() ?? '', []);
 
   const handleLoginSuccess = (response: CredentialResponse) => {
     const profile = parseGoogleCredential(response.credential);
     if (!profile?.sub || !profile.email) {
-      setError('Google sign-in succeeded, but no profile information was returned.');
+      setError('Google sign-in failed to return profile details.');
       return;
     }
 
     const username = profile.name?.trim() || profile.email.split('@')[0];
-
     setUser({
       id: profile.sub,
       username,
@@ -34,91 +40,177 @@ export const Login: React.FC = () => {
     navigate('/');
   };
 
-  if (!googleClientId) {
-    return (
-      <div className="main-content p-6">
-        <div className="mx-auto max-w-3xl rounded-[2rem] border border-white/10 bg-dark-card p-8 shadow-2xl shadow-black/20">
-          <p className="text-xs uppercase tracking-[0.25em] text-gray-500">Authentication</p>
-          <h1 className="mt-2 text-4xl font-bold text-white">Google login is not configured</h1>
-          <p className="mt-3 text-gray-400">
-            Add <span className="font-semibold text-white">VITE_GOOGLE_CLIENT_ID</span> in Vercel to enable sign in.
-          </p>
-          <div className="mt-6 flex flex-wrap gap-3">
-            <Link
-              to="/"
-              className="inline-flex items-center rounded-2xl bg-blue-primary px-5 py-3 font-semibold text-white transition-colors hover:bg-blue-secondary"
-            >
-              Back to Home
-            </Link>
-          </div>
-        </div>
-      </div>
-    );
-  }
+  const handleSupabaseAuth = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!supabase || !email.trim() || !password) return;
+
+    setSubmitting(true);
+    setError('');
+    setNotice('');
+
+    try {
+      if (authMode === 'signup') {
+        const { data, error: signUpError } = await supabase.auth.signUp({
+          email: email.trim(),
+          password,
+        });
+        if (signUpError) throw signUpError;
+        if (data.session) {
+          showToast('Signed up');
+          navigate('/');
+        } else {
+          setNotice('Check your email to confirm your account, then log in.');
+        }
+      } else {
+        const { error: signInError } = await supabase.auth.signInWithPassword({
+          email: email.trim(),
+          password,
+        });
+        if (signInError) throw signInError;
+        showToast('Welcome back');
+        navigate('/');
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Authentication failed.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleGuestContinue = () => {
+    setUser({
+      id: 'guest-listener',
+      username: 'Guest',
+      email: 'guest@uxxify.local',
+      playlists: user?.playlists ?? [],
+      likedTracks: user?.likedTracks ?? [],
+      provider: 'guest',
+    });
+    navigate('/');
+  };
 
   return (
-    <div className="main-content p-6">
-      <div className="mx-auto grid w-full max-w-5xl gap-6 lg:grid-cols-[1.1fr_0.9fr]">
-        <section className="rounded-[2rem] border border-white/10 bg-dark-card p-8 shadow-2xl shadow-black/20">
-          <div className="flex items-center gap-3">
-            <div className="flex h-12 w-12 items-center justify-center rounded-[1rem] bg-blue-primary/15 text-blue-accent">
-              <Music size={24} />
-            </div>
-            <div>
-              <p className="text-xs uppercase tracking-[0.25em] text-gray-500">MyPlayer Login</p>
-              <h1 className="text-3xl font-bold text-white">Sign in with Google</h1>
-            </div>
-          </div>
-
-          <p className="mt-4 max-w-2xl text-sm leading-6 text-gray-400">
-            Log in to keep your playlists, likes, and profile synced inside MyPlayer.
+    <div className="flex min-h-screen items-center justify-center bg-black p-6 text-white">
+      <div className="w-full max-w-[420px] rounded-2xl bg-[#121212] p-8 shadow-2xl">
+        <div className="mb-7 flex flex-col items-center text-center">
+          <UxxifyLogo size="lg" />
+          <h1 className="font-display mt-5 text-2xl font-extrabold tracking-tight text-white">
+            Listen free, zero ads
+          </h1>
+          <p className="mt-1.5 text-xs text-[#A7A7A7]">
+            No Spotify Premium required. Sign in to sync playlists or jump straight in.
           </p>
+        </div>
 
-          <div className="mt-8 flex flex-col gap-4">
-            <div className="inline-flex w-full justify-center rounded-2xl border border-white/10 bg-white/[0.03] p-4">
-              <GoogleLogin
-                onSuccess={handleLoginSuccess}
-                onError={() => setError('Google sign-in failed. Please try again.')}
-                shape="pill"
-                size="large"
-                text="signin_with"
-                theme="filled_black"
-                width="320"
-              />
+        <button
+          type="button"
+          onClick={handleGuestContinue}
+          className="mb-4 flex w-full items-center justify-center rounded-full bg-[#1ED760] py-3 text-sm font-bold text-black transition-transform hover:scale-[1.02] hover:bg-[#3BE477]"
+        >
+          Start Listening Free
+        </button>
+
+        {googleClientId && (
+          <div className="mb-3 flex justify-center">
+            <GoogleLogin
+              onSuccess={handleLoginSuccess}
+              onError={() => setError('Google sign-in failed.')}
+              shape="pill"
+              size="large"
+              text="continue_with"
+              theme="filled_black"
+              width="356"
+            />
+          </div>
+        )}
+
+        {isSupabaseConfigured && (
+          <>
+            <div className="my-6 flex items-center gap-3">
+              <span className="h-px flex-1 bg-[#282828]" />
+              <span className="text-xs font-medium text-[#727272]">or</span>
+              <span className="h-px flex-1 bg-[#282828]" />
             </div>
 
-            {error && (
-              <div className="rounded-2xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-200">
-                {error}
+            <form onSubmit={(e) => void handleSupabaseAuth(e)} className="space-y-3.5">
+              <div>
+                <label className="mb-1.5 block text-xs font-bold text-white">Email address</label>
+                <input
+                  type="email"
+                  required
+                  value={email}
+                  onChange={(event) => setEmail(event.target.value)}
+                  placeholder="name@domain.com"
+                  className="w-full rounded-md border border-[#3E3E3E] bg-[#121212] px-3.5 py-2.5 text-sm text-white placeholder-[#727272] outline-none focus:border-white"
+                />
               </div>
-            )}
 
-            <Link
-              to="/"
-              className="inline-flex items-center justify-center rounded-2xl border border-white/10 bg-white/[0.03] px-5 py-3 font-semibold text-white transition-colors hover:bg-white/[0.06]"
-            >
-              Back to Home
-            </Link>
-          </div>
-        </section>
+              <div>
+                <label className="mb-1.5 block text-xs font-bold text-white">Password</label>
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={password}
+                  onChange={(event) => setPassword(event.target.value)}
+                  placeholder="Password"
+                  className="w-full rounded-md border border-[#3E3E3E] bg-[#121212] px-3.5 py-2.5 text-sm text-white placeholder-[#727272] outline-none focus:border-white"
+                />
+              </div>
 
-        <aside className="rounded-[2rem] border border-white/10 bg-dark-card p-8">
-          <div className="flex items-center gap-2 text-blue-accent">
-            <Shield size={18} />
-            <p className="text-xs uppercase tracking-[0.25em] text-gray-500">Why login</p>
-          </div>
+              <button
+                type="submit"
+                disabled={submitting}
+                className="mt-2 flex w-full items-center justify-center rounded-full bg-white py-3 text-sm font-bold text-black transition-transform hover:scale-[1.02] disabled:opacity-50"
+              >
+                {submitting ? (
+                  <Loader2 size={16} className="animate-spin" />
+                ) : authMode === 'signin' ? (
+                  'Log In'
+                ) : (
+                  'Sign Up'
+                )}
+              </button>
+            </form>
 
-          <div className="mt-6 space-y-3 text-sm text-gray-300">
-            <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-4">Keep your profile on this device.</div>
-            <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-4">Save likes and playlists under one account.</div>
-            <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-4">Safer than storing manual usernames and passwords.</div>
-          </div>
+            <div className="mt-4 text-center text-xs text-[#A7A7A7]">
+              {authMode === 'signin' ? (
+                <>
+                  Don’t have an account?{' '}
+                  <button
+                    type="button"
+                    onClick={() => setAuthMode('signup')}
+                    className="font-semibold text-white underline"
+                  >
+                    Sign up
+                  </button>
+                </>
+              ) : (
+                <>
+                  Already have an account?{' '}
+                  <button
+                    type="button"
+                    onClick={() => setAuthMode('signin')}
+                    className="font-semibold text-white underline"
+                  >
+                    Log in
+                  </button>
+                </>
+              )}
+            </div>
+          </>
+        )}
 
-          <div className="mt-6 flex items-center gap-2 text-sm text-gray-400">
-            <Sparkles size={16} className="text-blue-primary" />
-            <span>You can still browse the site, but login unlocks your saved profile.</span>
+        {error && (
+          <div className="mt-4 rounded-lg bg-red-500/15 px-3.5 py-2.5 text-xs text-red-300">
+            {error}
           </div>
-        </aside>
+        )}
+        {notice && (
+          <div className="mt-4 rounded-lg bg-[#1ED760]/15 px-3.5 py-2.5 text-xs text-[#1ED760]">
+            {notice}
+          </div>
+        )}
       </div>
     </div>
   );

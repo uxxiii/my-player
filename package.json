@@ -5,13 +5,15 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "dev:server": "node server/index.js",
+    "dev:server": "node --watch server/index.js",
+    "dev:all": "node scripts/dev.mjs",
     "build": "tsc -b && vite build",
     "lint": "eslint .",
     "preview": "vite preview"
   },
   "dependencies": {
     "@react-oauth/google": "^0.13.5",
+    "@supabase/supabase-js": "^2.120.0",
     "axios": "^1.15.2",
     "cors": "^2.8.5",
     "dotenv": "^16.6.1",
