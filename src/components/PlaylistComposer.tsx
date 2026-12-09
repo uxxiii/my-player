@@ -138,7 +138,13 @@ export const PlaylistComposer: React.FC<PlaylistComposerProps> = ({ isOpen, onCl
       handleClose();
     } catch (error) {
       console.error('Playlist creation failed:', error);
-      setImportError(error instanceof Error ? error.message : 'Failed to save playlist.');
+      const msg =
+        error instanceof Error
+          ? error.message
+          : typeof (error as { message?: unknown })?.message === 'string'
+            ? String((error as { message?: string }).message)
+            : 'Failed to save playlist.';
+      setImportError(msg);
       setSubmitting(false);
     }
   };

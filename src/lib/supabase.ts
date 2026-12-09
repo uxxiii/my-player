@@ -84,7 +84,7 @@ export const supabaseDb = {
       .select('id, name, description, image_url, user_id, created_at')
       .single();
 
-    if (error || !data) throw error ?? new Error('Failed to create playlist');
+    if (error || !data) throw new Error(error?.message || 'Failed to create playlist');
 
     return {
       id: data.id,
@@ -140,9 +140,18 @@ export const supabaseDb = {
 
   async addTracksToPlaylist(userId: string, playlistId: string, tracks: Track[]) {
     if (!supabase || tracks.length === 0) return;
+
+    // Deduplicate by track.id so Postgres ON CONFLICT DO UPDATE never hits the same row twice in one batch
+    const seen = new Set<string>();
+    const uniqueTracks = tracks.filter((track) => {
+      if (!track?.id || seen.has(track.id)) return false;
+      seen.add(track.id);
+      return true;
+    });
+
     const chunkSize = 100;
-    for (let i = 0; i < tracks.length; i += chunkSize) {
-      const chunk = tracks.slice(i, i + chunkSize).map((track, idx) => ({
+    for (let i = 0; i < uniqueTracks.length; i += chunkSize) {
+      const chunk = uniqueTracks.slice(i, i + chunkSize).map((track, idx) => ({
         playlist_id: playlistId,
         user_id: userId,
         track_id: track.id,
@@ -152,7 +161,7 @@ export const supabaseDb = {
       const { error } = await supabase
         .from('playlist_tracks')
         .upsert(chunk, { onConflict: 'playlist_id,track_id' });
-      if (error) throw error;
+      if (error) throw new Error(error.message || 'Failed to save playlist tracks');
     }
   },
 
