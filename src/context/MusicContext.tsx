@@ -164,6 +164,13 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const spotifyPlayerRef = useRef<SpotifyWebPlayer | null>(null);
   const spotifyDeviceIdRef = useRef<string | null>(null);
   const spotifyProgressTimerRef = useRef<number | null>(null);
+  const spotifyLastStateRef = useRef<{
+    paused: boolean;
+    position: number;
+    duration: number;
+    uri: string | null;
+    endedHandledForUri: string | null;
+  }>({ paused: true, position: 0, duration: 0, uri: null, endedHandledForUri: null });
 
   const youtubeFallbackIdsRef = useRef<string[]>([]);
   const startAudioTrackRef = useRef<(track: Track, indexOverride?: number) => boolean>(() => false);
@@ -389,12 +396,38 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         const state = rawState as SpotifyPlaybackState | null;
         if (!state || playerStateRef.current.playbackMode !== 'spotify') return;
 
+        const prevSnap = spotifyLastStateRef.current;
+        const currentUri = state.track_window?.current_track?.uri ?? prevSnap.uri;
+        const pos = state.position || 0;
+        const dur = state.duration || prevSnap.duration || 0;
+
+        // Detect Spotify Web Playback SDK natural end-of-track transition:
+        // Previously playing near the track (position > 1.5s), now paused at position 0.
+        const reachedEnd =
+          !prevSnap.paused &&
+          state.paused &&
+          pos === 0 &&
+          prevSnap.position > 1500 &&
+          prevSnap.endedHandledForUri !== currentUri;
+
+        spotifyLastStateRef.current = {
+          paused: state.paused,
+          position: pos,
+          duration: dur,
+          uri: currentUri,
+          endedHandledForUri: reachedEnd ? currentUri : state.paused ? prevSnap.endedHandledForUri : null,
+        };
+
         updatePlayerState((prev) => ({
           ...prev,
           isPlaying: !state.paused,
-          currentTime: (state.position || 0) / 1000,
-          duration: (state.duration || 0) / 1000 || prev.duration,
+          currentTime: pos / 1000,
+          duration: dur / 1000 || prev.duration,
         }));
+
+        if (reachedEnd) {
+          handleTrackEndedRef.current();
+        }
       });
 
       await player.connect();
@@ -407,6 +440,11 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         if (playerStateRef.current.playbackMode === 'spotify' && playerStateRef.current.isPlaying) {
           void player.getCurrentState().then((st) => {
             if (!st) return;
+            if (st.position > 0) {
+              spotifyLastStateRef.current.position = st.position;
+              spotifyLastStateRef.current.paused = st.paused;
+              if (st.duration) spotifyLastStateRef.current.duration = st.duration;
+            }
             updatePlayerState((prev) => ({
               ...prev,
               currentTime: (st.position || 0) / 1000,
@@ -716,6 +754,13 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
       try {
         pauseAllOtherEngines('spotify');
+        spotifyLastStateRef.current = {
+          paused: false,
+          position: 0,
+          duration: (track.duration || 0) * 1000,
+          uri: track.spotifyUri,
+          endedHandledForUri: null,
+        };
         await spotifyApi.playUriOnDevice(deviceId, [track.spotifyUri]);
 
         updatePlayerState((prev) => {
